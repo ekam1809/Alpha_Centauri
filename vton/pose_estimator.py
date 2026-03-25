@@ -1,5 +1,7 @@
 """MediaPipe Pose wrapper that returns pixel-coordinate landmarks for
 the upper-body joints needed by the virtual try-on pipeline.
+
+Uses the MediaPipe Tasks ``PoseLandmarker`` API (mediapipe >= 0.10.10).
 """
 
 from __future__ import annotations
@@ -11,33 +13,45 @@ import numpy as np
 
 from . import config
 
-# MediaPipe landmark enum → friendly name mapping (upper-body subset)
-_MP_LANDMARK = mp.solutions.pose.PoseLandmark
+_BaseOptions = mp.tasks.BaseOptions
+_PoseLandmarker = mp.tasks.vision.PoseLandmarker
+_PoseLandmarkerOptions = mp.tasks.vision.PoseLandmarkerOptions
+_RunningMode = mp.tasks.vision.RunningMode
+_PoseLandmark = mp.tasks.vision.PoseLandmark
+
 _LANDMARK_MAP: Dict[str, int] = {
-    "nose":            _MP_LANDMARK.NOSE,
-    "left_ear":        _MP_LANDMARK.LEFT_EAR,
-    "right_ear":       _MP_LANDMARK.RIGHT_EAR,
-    "left_shoulder":   _MP_LANDMARK.LEFT_SHOULDER,
-    "right_shoulder":  _MP_LANDMARK.RIGHT_SHOULDER,
-    "left_elbow":      _MP_LANDMARK.LEFT_ELBOW,
-    "right_elbow":     _MP_LANDMARK.RIGHT_ELBOW,
-    "left_hip":        _MP_LANDMARK.LEFT_HIP,
-    "right_hip":       _MP_LANDMARK.RIGHT_HIP,
+    "nose":            _PoseLandmark.NOSE,
+    "left_ear":        _PoseLandmark.LEFT_EAR,
+    "right_ear":       _PoseLandmark.RIGHT_EAR,
+    "left_shoulder":   _PoseLandmark.LEFT_SHOULDER,
+    "right_shoulder":  _PoseLandmark.RIGHT_SHOULDER,
+    "left_elbow":      _PoseLandmark.LEFT_ELBOW,
+    "right_elbow":     _PoseLandmark.RIGHT_ELBOW,
+    "left_hip":        _PoseLandmark.LEFT_HIP,
+    "right_hip":       _PoseLandmark.RIGHT_HIP,
 }
+
+# Minimum visibility/presence to accept a landmark
+_VIS_THRESH = 0.3
 
 
 class PoseEstimator:
-    """Thin wrapper around MediaPipe Pose that yields a dict of
-    ``{landmark_name: (x_px, y_px)}`` for each frame.
+    """Thin wrapper around MediaPipe PoseLandmarker (Tasks API) that yields
+    a dict of ``{landmark_name: (x_px, y_px)}`` for each frame.
     """
 
     def __init__(self) -> None:
-        self._pose = mp.solutions.pose.Pose(
-            static_image_mode=False,
-            model_complexity=config.POSE_MODEL_COMPLEXITY,
-            min_detection_confidence=config.POSE_MIN_DETECTION_CONF,
+        options = _PoseLandmarkerOptions(
+            base_options=_BaseOptions(
+                model_asset_path=config.POSE_MODEL_PATH,
+            ),
+            running_mode=_RunningMode.IMAGE,
+            num_poses=1,
+            min_pose_detection_confidence=config.POSE_MIN_DETECTION_CONF,
+            min_pose_presence_confidence=0.3,
             min_tracking_confidence=config.POSE_MIN_TRACKING_CONF,
         )
+        self._landmarker = _PoseLandmarker.create_from_options(options)
 
     def estimate(
         self, frame: np.ndarray
@@ -48,28 +62,43 @@ class PoseEstimator:
         -------
         dict or None
             ``{name: (x_px, y_px)}`` in pixel coords, or *None* when no
-            body is detected.
+            body is detected.  Hip landmarks are synthesised from shoulders
+            when they are not visible (e.g. seated user).
         """
         h, w = frame.shape[:2]
-        rgb = frame[:, :, ::-1]  # BGR → RGB (zero-copy view)
-        results = self._pose.process(rgb)
+        rgb = np.ascontiguousarray(frame[:, :, ::-1])
+        mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
 
-        if results.pose_landmarks is None:
+        result = self._landmarker.detect(mp_image)
+
+        if not result.pose_landmarks:
             return None
+
+        pose_lm = result.pose_landmarks[0]
 
         landmarks: Dict[str, Tuple[float, float]] = {}
         for name, idx in _LANDMARK_MAP.items():
-            lm = results.pose_landmarks.landmark[idx]
-            if lm.visibility < config.POSE_MIN_DETECTION_CONF:
+            lm = pose_lm[idx]
+            vis = max(lm.visibility, lm.presence)
+            if vis < _VIS_THRESH:
                 continue
             landmarks[name] = (lm.x * w, lm.y * h)
 
-        # Need at least shoulders + hips to define a torso region
-        required = {"left_shoulder", "right_shoulder", "left_hip", "right_hip"}
-        if not required.issubset(landmarks.keys()):
+        # Must have both shoulders at minimum
+        if "left_shoulder" not in landmarks or "right_shoulder" not in landmarks:
             return None
+
+        # Synthesise hips from shoulders when not visible (seated users)
+        ls = np.array(landmarks["left_shoulder"])
+        rs = np.array(landmarks["right_shoulder"])
+        torso_est = np.linalg.norm(ls - rs) * 1.2  # rough torso length
+
+        if "left_hip" not in landmarks:
+            landmarks["left_hip"] = (ls[0], ls[1] + torso_est)
+        if "right_hip" not in landmarks:
+            landmarks["right_hip"] = (rs[0], rs[1] + torso_est)
 
         return landmarks
 
     def close(self) -> None:
-        self._pose.close()
+        self._landmarker.close()

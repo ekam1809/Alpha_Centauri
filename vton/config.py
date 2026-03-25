@@ -12,10 +12,13 @@ FRAME_WIDTH = 640
 FRAME_HEIGHT = 480
 TARGET_FPS = 15
 
-# ── Pose estimation (MediaPipe) ─────────────────────────────────────
-POSE_MODEL_COMPLEXITY = 1          # 0 = lite (~15 ms), 1 = full (~25 ms)
+# ── Pose estimation (MediaPipe Tasks API) ───────────────────────────
+POSE_MODEL_PATH = os.path.join(
+    os.path.dirname(__file__), "assets", "pose_landmarker_lite.task"
+)
 POSE_MIN_DETECTION_CONF = 0.5
 POSE_MIN_TRACKING_CONF = 0.5
+POSE_MIN_PRESENCE_CONF = 0.5
 
 # Landmark names we actually use (upper-body garment overlay)
 LANDMARK_NAMES = [

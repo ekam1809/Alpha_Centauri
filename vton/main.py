@@ -50,8 +50,6 @@ def run() -> None:
     print(f"Loaded garment: {os.path.basename(garment_paths[garment_idx])}")
 
     cap = cv2.VideoCapture(config.WEBCAM_ID)
-    cap.set(cv2.CAP_PROP_FRAME_WIDTH, config.FRAME_WIDTH)
-    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, config.FRAME_HEIGHT)
 
     if not cap.isOpened():
         print("[ERROR] Cannot open webcam")
@@ -73,9 +71,12 @@ def run() -> None:
             landmarks = pose_est.estimate(frame)
             if landmarks is not None:
                 smooth_lm = smoother.smooth(landmarks)
-                warped, mask = tps_warp(garment, smooth_lm, frame.shape)
-                warped = adapt_lighting(frame, warped, smooth_lm, mask)
-                frame = blend(frame, warped, mask)
+                try:
+                    warped, mask = tps_warp(garment, smooth_lm, frame.shape)
+                    warped = adapt_lighting(frame, warped, smooth_lm, mask)
+                    frame = blend(frame, warped, mask)
+                except Exception:
+                    pass  # skip frame on warp failure
 
             fps_tracker.tick()
             fps_text = f"FPS: {fps_tracker.fps():.1f}"

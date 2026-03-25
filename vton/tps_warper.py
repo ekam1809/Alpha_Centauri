@@ -2,11 +2,13 @@
 
 Pipeline
 --------
-1. Affine pre-alignment: scale + translate the garment so its bounding box
+1. Generate a garment mask from the original image (white-bg removal).
+2. Affine pre-alignment: scale + translate the garment so its bounding box
    maps onto the body bounding box derived from shoulder/hip landmarks.
-2. TPS refinement: warp the affine-aligned garment using thin-plate spline
+3. TPS refinement: warp the affine-aligned garment using thin-plate spline
    interpolation so that 8 garment control points land exactly on the
    corresponding body landmarks (within regularisation tolerance).
+4. The mask is warped through the same affine + TPS pipeline.
 
 The dense TPS displacement field is evaluated on a *coarse* grid
 (``config.COARSE_GRID_SIZE``) and bilinearly up-sampled to full resolution
@@ -16,7 +18,7 @@ before being fed to ``cv2.remap``.  This keeps the per-frame cost at
 Performance note
 ----------------
 For n <= 12 control points the O(n^3) kernel solve is negligible.
-The real cost is the dense grid evaluation (640x480 ≈ 307 K points).
+The real cost is the dense grid evaluation (640x480 = 307 K points).
 The coarse-grid + upsample trick cuts this to ~768 points + a cheap
 ``cv2.resize``.  If you ever need n >> 12 control points,
 ``scipy.interpolate.RBFInterpolator`` with ``kernel='thin_plate_spline'``
@@ -26,12 +28,13 @@ for the current 8-point setup pure NumPy is sufficient.
 
 from __future__ import annotations
 
-from typing import Dict, Optional, Tuple
+from typing import Dict, Tuple
 
 import cv2
 import numpy as np
 
 from . import config
+from .blender import generate_garment_mask
 
 
 # ── helpers ─────────────────────────────────────────────────────────
@@ -48,27 +51,14 @@ def _tps_basis(r: np.ndarray) -> np.ndarray:
 
 
 def _build_kernel_matrix(pts: np.ndarray, lam: float) -> np.ndarray:
-    """Build the (n+3) x (n+3) TPS system matrix.
-
-    Parameters
-    ----------
-    pts : (n, 2) source control points
-    lam : regularisation weight (bending energy)
-
-    Returns
-    -------
-    L : (n+3, n+3)
-    """
+    """Build the (n+3) x (n+3) TPS system matrix."""
     n = pts.shape[0]
-    # Pairwise distances
-    diff = pts[:, None, :] - pts[None, :, :]          # (n, n, 2)
-    dists = np.linalg.norm(diff, axis=2)               # (n, n)
-    K = _tps_basis(dists) + lam * np.eye(n)            # (n, n) with regularisation
+    diff = pts[:, None, :] - pts[None, :, :]
+    dists = np.linalg.norm(diff, axis=2)
+    K = _tps_basis(dists) + lam * np.eye(n)
 
-    # P matrix: [1, x, y] for each point
-    P = np.hstack([np.ones((n, 1)), pts])               # (n, 3)
+    P = np.hstack([np.ones((n, 1)), pts])
 
-    # Assemble full system
     L = np.zeros((n + 3, n + 3), dtype=np.float64)
     L[:n, :n] = K
     L[:n, n:] = P
@@ -79,24 +69,10 @@ def _build_kernel_matrix(pts: np.ndarray, lam: float) -> np.ndarray:
 def _solve_tps(
     src: np.ndarray, dst: np.ndarray, lam: float
 ) -> Tuple[np.ndarray, np.ndarray]:
-    """Solve the TPS system for x and y displacements.
-
-    Parameters
-    ----------
-    src : (n, 2) source control points (garment space, post-affine)
-    dst : (n, 2) destination control points (frame space)
-    lam : regularisation
-
-    Returns
-    -------
-    weights_x, weights_y : each (n+3,)
-        First n entries are the non-affine TPS weights,
-        last 3 are [a0, ax, ay] affine terms.
-    """
+    """Solve the TPS system for x and y displacements."""
     n = src.shape[0]
     L = _build_kernel_matrix(src, lam)
 
-    # Right-hand sides
     rhs_x = np.zeros(n + 3)
     rhs_x[:n] = dst[:, 0]
     rhs_y = np.zeros(n + 3)
@@ -113,27 +89,14 @@ def _eval_tps(
     wx: np.ndarray,
     wy: np.ndarray,
 ) -> np.ndarray:
-    """Evaluate TPS mapping at arbitrary grid points.
-
-    Parameters
-    ----------
-    grid_pts : (M, 2)  points to evaluate
-    src      : (n, 2)  source control points
-    wx, wy   : (n+3,)  TPS weights
-
-    Returns
-    -------
-    mapped : (M, 2)  destination coordinates for each grid point
-    """
+    """Evaluate TPS mapping at arbitrary grid points."""
     n = src.shape[0]
-    # Distances from every grid point to every control point
-    diff = grid_pts[:, None, :] - src[None, :, :]   # (M, n, 2)
-    dists = np.linalg.norm(diff, axis=2)              # (M, n)
-    U = _tps_basis(dists)                             # (M, n)
+    diff = grid_pts[:, None, :] - src[None, :, :]
+    dists = np.linalg.norm(diff, axis=2)
+    U = _tps_basis(dists)
 
-    # Affine part: a0 + ax*x + ay*y
     ones = np.ones((grid_pts.shape[0], 1))
-    P = np.hstack([ones, grid_pts])                   # (M, 3)
+    P = np.hstack([ones, grid_pts])
 
     out_x = U @ wx[:n] + P @ wx[n:]
     out_y = U @ wy[:n] + P @ wy[n:]
@@ -166,7 +129,6 @@ def _body_target_points(
     lh = np.array(landmarks["left_hip"])
     rh = np.array(landmarks["right_hip"])
     neck_mid = (ls + rs) / 2
-    # Raise neckline above shoulder midpoint by ~20 % of torso height
     torso_h = ((lh[1] + rh[1]) / 2) - neck_mid[1]
     neck_top = neck_mid.copy()
     neck_top[1] -= torso_h * 0.20
@@ -176,14 +138,14 @@ def _body_target_points(
     hip_mid = (lh + rh) / 2
 
     return np.array([
-        neck_top,   # neckline centre
-        ls,         # left shoulder
-        rs,         # right shoulder
-        le,         # left sleeve tip
-        re,         # right sleeve tip
-        lh,         # waist left
-        rh,         # waist right
-        hip_mid,    # hem centre
+        neck_top,
+        ls,
+        rs,
+        le,
+        re,
+        lh,
+        rh,
+        hip_mid,
     ], dtype=np.float64)
 
 
@@ -208,14 +170,20 @@ def tps_warp(
     fh, fw = frame_shape[:2]
     gh, gw = garment.shape[:2]
 
+    # ── Build garment mask BEFORE warping (white-bg removal) ─────────
+    garment_mask = generate_garment_mask(garment)
+    # Convert to uint8 for warpAffine / remap
+    mask_u8 = (garment_mask * 255).astype(np.uint8)
+
     # ── Stage A: affine pre-alignment ────────────────────────────────
     bx0, by0, bx1, by1 = _body_bbox(landmarks)
     bw = bx1 - bx0
     bh = by1 - by0
-    # Expand bbox slightly so garment isn't cropped tight
     pad_x, pad_y = bw * 0.15, bh * 0.05
-    bx0 -= pad_x;  bx1 += pad_x
-    by0 -= pad_y;  by1 += pad_y
+    bx0 -= pad_x
+    bx1 += pad_x
+    by0 -= pad_y
+    by1 += pad_y
     bw = bx1 - bx0
     bh = by1 - by0
 
@@ -225,19 +193,25 @@ def tps_warp(
     ty = by0
 
     M_affine = np.array(
-        [[scale_x, 0,       tx],
-         [0,       scale_y, ty]],
+        [[scale_x, 0, tx],
+         [0, scale_y, ty]],
         dtype=np.float64,
     )
+
     garment_affine = cv2.warpAffine(
         garment, M_affine, (fw, fh),
         flags=cv2.INTER_LINEAR,
         borderMode=cv2.BORDER_CONSTANT,
         borderValue=(0, 0, 0),
     )
+    mask_affine = cv2.warpAffine(
+        mask_u8, M_affine, (fw, fh),
+        flags=cv2.INTER_LINEAR,
+        borderMode=cv2.BORDER_CONSTANT,
+        borderValue=0,
+    )
 
     # ── Stage B: TPS refinement ─────────────────────────────────────
-    # Source control points in affine-aligned frame space
     gcp = np.array(config.GARMENT_CONTROL_POINTS, dtype=np.float64)
     src_pts = np.column_stack([
         gcp[:, 0] * gw * scale_x + tx,
@@ -245,24 +219,16 @@ def tps_warp(
     ])
     dst_pts = _body_target_points(landmarks)
 
-    wx, wy = _solve_tps(src_pts, dst_pts, config.TPS_LAMBDA)
+    # Inverse TPS: for cv2.remap we need dest→src mapping
+    wx_inv, wy_inv = _solve_tps(dst_pts, src_pts, config.TPS_LAMBDA)
 
     # Build coarse remap grid
     gcols, grows = config.COARSE_GRID_SIZE
     grid_x = np.linspace(0, fw - 1, gcols)
     grid_y = np.linspace(0, fh - 1, grows)
     gx, gy = np.meshgrid(grid_x, grid_y)
-    grid_pts = np.column_stack([gx.ravel(), gy.ravel()])  # (grows*gcols, 2)
+    grid_pts = np.column_stack([gx.ravel(), gy.ravel()])
 
-    mapped = _eval_tps(grid_pts, src_pts, wx, wy)
-    map_x_coarse = mapped[:, 0].reshape(grows, gcols).astype(np.float32)
-    map_y_coarse = mapped[:, 1].reshape(grows, gcols).astype(np.float32)
-
-    # The remap maps *destination* pixel → *source* pixel in the
-    # affine-aligned garment.  We computed *source→dest* so we need
-    # to build the inverse map.  For a small control-point set the
-    # easiest approach: evaluate the *inverse* TPS (dst→src).
-    wx_inv, wy_inv = _solve_tps(dst_pts, src_pts, config.TPS_LAMBDA)
     mapped_inv = _eval_tps(grid_pts, dst_pts, wx_inv, wy_inv)
     map_x_coarse = mapped_inv[:, 0].reshape(grows, gcols).astype(np.float32)
     map_y_coarse = mapped_inv[:, 1].reshape(grows, gcols).astype(np.float32)
@@ -271,25 +237,23 @@ def tps_warp(
     map_x = cv2.resize(map_x_coarse, (fw, fh), interpolation=cv2.INTER_LINEAR)
     map_y = cv2.resize(map_y_coarse, (fw, fh), interpolation=cv2.INTER_LINEAR)
 
+    # Warp both garment and mask through the same remap
     warped = cv2.remap(
         garment_affine, map_x, map_y,
         interpolation=cv2.INTER_LINEAR,
         borderMode=cv2.BORDER_CONSTANT,
         borderValue=(0, 0, 0),
     )
+    warped_mask = cv2.remap(
+        mask_affine, map_x, map_y,
+        interpolation=cv2.INTER_LINEAR,
+        borderMode=cv2.BORDER_CONSTANT,
+        borderValue=0,
+    )
 
-    # Build garment mask from warped result (non-black pixels)
-    gray = cv2.cvtColor(warped, cv2.COLOR_BGR2GRAY)
-    _, raw_mask = cv2.threshold(
-        gray, 1, 255, cv2.THRESH_BINARY,
-    )
-    kernel = cv2.getStructuringElement(
-        cv2.MORPH_ELLIPSE,
-        (config.MASK_MORPH_KERNEL, config.MASK_MORPH_KERNEL),
-    )
-    raw_mask = cv2.morphologyEx(raw_mask, cv2.MORPH_CLOSE, kernel)
-    mask = cv2.GaussianBlur(
-        raw_mask, (0, 0), config.MASK_BLUR_SIGMA,
+    # Smooth the mask edges
+    mask_out = cv2.GaussianBlur(
+        warped_mask, (0, 0), config.MASK_BLUR_SIGMA,
     ).astype(np.float32) / 255.0
 
-    return warped, mask
+    return warped, mask_out
