@@ -21,13 +21,14 @@ is a faster drop-in.
 
 from __future__ import annotations
 
-from typing import Dict, Tuple
+from typing import Dict, Optional, Tuple
 
 import cv2
 import numpy as np
 
 from . import config
 from .blender import generate_garment_mask
+from .silhouette import HemSmoother, silhouette_hem_adjustment
 
 # Populated every frame when config.DEBUG_OVERLAY is True
 DEBUG_INFO: dict = {}
@@ -99,7 +100,7 @@ def _body_target_points(landmarks):
     neck_mid = (ls + rs) / 2
     torso_h = ((lh[1] + rh[1]) / 2) - neck_mid[1]
     neck_top = neck_mid.copy()
-    neck_top[1] -= torso_h * 0.30
+    neck_top[1] -= torso_h * 0.12
 
     # Expand shoulder/hip destinations outward (MediaPipe joints are inward
     # of the visible shirt edge).
@@ -129,6 +130,8 @@ def tps_warp(
     garment: np.ndarray,
     landmarks: Dict[str, Tuple[float, float]],
     frame_shape: Tuple[int, int, int],
+    person_mask: Optional[np.ndarray] = None,
+    hem_smoother: Optional[HemSmoother] = None,
 ) -> Tuple[np.ndarray, np.ndarray]:
     """Warp *garment* onto the body described by *landmarks*.
 
@@ -168,8 +171,8 @@ def tps_warp(
     natural_bh = bw * (gh / gw)
     if natural_bh > bh:
         extra = natural_bh - bh
-        by0 -= extra * 0.50   # 50% above → collar/neck coverage
-        by1 += extra * 0.50   # 50% below hips
+        by0 -= extra * 0.28
+        by1 += extra * 0.72
         bh = by1 - by0
 
     # Ensure bbox bottom always covers the hem destination so TPS never
@@ -218,12 +221,34 @@ def tps_warp(
     ])
     dst_pts = _body_target_points(landmarks)
 
+    tps_lam = float(config.TPS_LAMBDA)
+    silhouette_used = 0
+    if person_mask is not None and config.USE_SILHOUETTE:
+        if (
+            silhouette_hem_adjustment(
+                garment_mask_f,
+                gw,
+                gh,
+                scale_x,
+                scale_y,
+                tx,
+                ty,
+                person_mask,
+                landmarks,
+                hem_smoother,
+                dst_pts,
+            )
+            is not None
+        ):
+            silhouette_used = 1
+
     if config.DEBUG_OVERLAY:
         DEBUG_INFO["src_pts"] = src_pts.copy()
         DEBUG_INFO["dst_pts"] = dst_pts.copy()
         DEBUG_INFO["landmarks"] = landmarks
+        DEBUG_INFO["silhouette_hem_pts"] = silhouette_used
 
-    wx_inv, wy_inv = _solve_tps(dst_pts, src_pts, config.TPS_LAMBDA)
+    wx_inv, wy_inv = _solve_tps(dst_pts, src_pts, tps_lam)
 
     gcols, grows = config.COARSE_GRID_SIZE
     gx, gy = np.meshgrid(

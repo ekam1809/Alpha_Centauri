@@ -67,6 +67,29 @@ MASK_BLUR_SIGMA = 3                    # Gaussian blur σ for soft mask edges
 # ── Debug ───────────────────────────────────────────────────────────
 DEBUG_OVERLAY = False   # press 'd' at runtime to toggle
 
+# ── Person segmentation + silhouette hem matching ─────────────────
+# "mediapipe" = TFLite selfie (no PyTorch).  "learned" = PyTorch U-Net (training/README.md)
+SEGMENTER_BACKEND = "mediapipe"
+if "VTON_SEGMENTER" in os.environ:
+    SEGMENTER_BACKEND = os.environ["VTON_SEGMENTER"]
+LEARNED_SEGMENTER_PATH = os.path.join(
+    os.path.dirname(__file__), "assets", "person_unet.pt"
+)
+LEARNED_SEG_INFER_SIZE = 256
+LEARNED_SEG_DEVICE = os.environ.get("VTON_DEVICE", "auto")
+
+SEGMENTER_MODEL_PATH = os.path.join(
+    os.path.dirname(__file__), "assets", "selfie_segmenter.tflite"
+)
+USE_SILHOUETTE = True
+SILHOUETTE_HEM_SAMPLES = 12
+SILHOUETTE_HEM_BLEND = 0.42
+SILHOUETTE_EMA = 0.38
+SILHOUETTE_MASK_THRESH = 0.45
+SILHOUETTE_MIN_FOREGROUND = 400
+SILHOUETTE_TORSO_PAD_X = 0.42
+SILHOUETTE_HEM_DROP = 0.52
+
 # ── Garment assets ─────────────────────────────────────────────────
 ASSETS_DIR = os.path.join(os.path.dirname(__file__), "assets", "garments")
 DEFAULT_GARMENT = os.path.join(ASSETS_DIR, "hrviton_00000_00edited.png")

@@ -34,3 +34,7 @@ screenshot_*.png
 .pytest_cache/
 htmlcov/
 .coverage
+
+# Segmentation training data (large)
+training/data/
+

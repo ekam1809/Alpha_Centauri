@@ -5,14 +5,15 @@ A real-time "Virtual Mirror" that overlays garment images onto a live webcam fee
 ## Pipeline
 
 ```
-Webcam → Pose Estimation → Kalman Smoothing → TPS Warp → Lighting Adaptation → Alpha Blend → Display
+Webcam → Pose → Selfie Segmentation → Kalman → TPS (6 anchors; hem row blended toward live silhouette) → Lighting → Blend → Display
 ```
 
 | Stage | Description |
 |---|---|
 | **Pose Estimation** | MediaPipe Pose detects 2D body landmarks (shoulders, hips, elbows, etc.) |
+| **Selfie Segmentation** | MediaPipe Image Segmenter produces a person mask; a torso ROI crops out legs |
 | **Kalman Smoothing** | Per-joint Kalman filters with a constant-velocity model remove frame-to-frame jitter |
-| **TPS Warping** | Thin-Plate Spline warp with affine pre-alignment fits the garment to the user's body |
+| **TPS Warping** | Affine pre-align + TPS on 6 pose anchors; segmentation refines hem centre toward live hem (median + EMA; avoids TPS folding from dense hem pairs) |
 | **Lighting Adaptation** | Gamma correction matches garment brightness to scene illumination via face ROI luminance |
 | **Alpha Blending** | Soft-mask compositing overlays the warped garment onto the webcam frame |
 
@@ -22,6 +23,10 @@ Webcam → Pose Estimation → Kalman Smoothing → TPS Warp → Lighting Adapta
 vton/
 ├── main.py               # Webcam loop — wires all modules together
 ├── pose_estimator.py     # MediaPipe wrapper → landmark dict per frame
+├── person_segmenter.py   # MediaPipe selfie segmentation → person mask
+├── learned_segmenter.py # Optional PyTorch U-Net (see training/)
+├── models/unet_person.py
+├── silhouette.py        # Torso ROI, hem sampling, hem-centre blend into TPS dst
 ├── kalman_smoother.py    # Per-joint Kalman filter (state: [x, y, vx, vy])
 ├── tps_warper.py         # Affine pre-alignment + TPS kernel solve + cv2.remap
 ├── lighting_adapter.py   # Face ROI luminance sampling + gamma correction
@@ -29,8 +34,13 @@ vton/
 ├── evaluator.py          # FPS tracker + SSIM computation
 ├── config.py             # All tunable hyperparameters
 └── assets/
-    └── garments/         # 20 garment PNGs (flat-lay T-shirts)
+    ├── garments/         # Garment PNGs (flat-lay T-shirts)
+    ├── pose_landmarker_lite.task
+    ├── selfie_segmenter.tflite
+    └── person_unet.pt     # after training (optional)
 requirements.txt
+requirements-ml.txt
+training/
 ```
 
 ## Setup
@@ -47,6 +57,10 @@ source .venv/bin/activate   # macOS/Linux
 
 # Install dependencies
 pip install -r requirements.txt
+
+# Optional: learned person segmentation (GPU train, GPU/CPU inference)
+# pip install -r requirements-ml.txt
+# See training/README.md
 ```
 
 ## Usage
@@ -77,6 +91,21 @@ All tunable parameters live in `vton/config.py`:
 | `COARSE_GRID_SIZE` | `(32, 24)` | Coarse TPS eval grid (cols, rows) |
 | `GAMMA_CLAMP` | `(0.4, 2.5)` | Allowed gamma correction range |
 | `MASK_THRESHOLD` | `240` | Grayscale cutoff for white-bg removal |
+| `USE_SILHOUETTE` | `True` | Blend hem-centre TPS target toward segmented hem |
+| `SILHOUETTE_HEM_SAMPLES` | `12` | Samples along hem for median position |
+| `SILHOUETTE_HEM_BLEND` | `0.42` | How much to trust silhouette vs pose hem |
+| `SILHOUETTE_EMA` | `0.38` | Temporal smoothing of hem samples |
+
+Set `USE_SILHOUETTE = False` in `config.py` to fall back to pose-only TPS.
+
+### Learned segmenter (GPU training)
+
+1. `pip install -r requirements-ml.txt`
+2. `python training/pseudo_label.py --images_dir ... --out_dir training/data/seg --copy_images`
+3. `python training/train_segmenter.py --data_root training/data/seg`
+4. Set `SEGMENTER_BACKEND = "learned"` in `vton/config.py` (or export `VTON_SEGMENTER=learned`).
+
+Weights path: `vton/assets/person_unet.pt`. Device: `LEARNED_SEG_DEVICE` or `VTON_DEVICE=cuda`.
 
 ## Evaluation
 

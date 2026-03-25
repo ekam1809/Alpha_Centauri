@@ -25,7 +25,9 @@ from .blender import blend
 from .evaluator import FPSTracker
 from .kalman_smoother import PoseSmoother
 from .lighting_adapter import adapt_lighting
+from .person_segmenter import PersonSegmenter
 from .pose_estimator import PoseEstimator
+from .silhouette import HemSmoother
 from .tps_warper import tps_warp, DEBUG_INFO
 
 PROC_W = config.FRAME_WIDTH
@@ -100,6 +102,7 @@ def _draw_debug_overlay(frame: np.ndarray) -> None:
         f"nat_bh:  {int(nbh)}px",
         f"bbox_w:  {px1-px0}px",
         f"bbox_h:  {py1-py0}px",
+        f"sil_hem: {DEBUG_INFO.get('silhouette_hem_pts', 0)}",
         "cyan=raw  yel=AR-bbox",
         "grn=src  red=dst",
     ]
@@ -122,6 +125,20 @@ def _load_garment_paths() -> list[str]:
         print(f"[ERROR] No garment images found in {config.ASSETS_DIR}")
         sys.exit(1)
     return paths
+
+
+def _make_person_segmenter():
+    """MediaPipe selfie (default) or PyTorch U-Net if ``SEGMENTER_BACKEND=learned``."""
+    backend = getattr(config, "SEGMENTER_BACKEND", "mediapipe").lower()
+    if backend == "learned":
+        try:
+            from .learned_segmenter import LearnedPersonSegmenter
+
+            return LearnedPersonSegmenter()
+        except Exception as exc:
+            print(f"[WARN] Learned segmenter failed ({exc}); using MediaPipe selfie.")
+            return PersonSegmenter()
+    return PersonSegmenter()
 
 
 def _load_garment(path: str) -> np.ndarray:
@@ -150,6 +167,8 @@ def run() -> None:
         sys.exit(1)
 
     pose_est = PoseEstimator()
+    person_seg = _make_person_segmenter()
+    hem_smoother = HemSmoother(alpha=config.SILHOUETTE_EMA)
     smoother = PoseSmoother()
     fps_tracker = FPSTracker()
 
@@ -169,8 +188,15 @@ def run() -> None:
             landmarks = pose_est.estimate(frame)
             if landmarks is not None:
                 smooth_lm = smoother.smooth(landmarks)
+                person_mask = person_seg.segment(frame)
                 try:
-                    warped, mask = tps_warp(garment, smooth_lm, frame.shape)
+                    warped, mask = tps_warp(
+                        garment,
+                        smooth_lm,
+                        frame.shape,
+                        person_mask=person_mask,
+                        hem_smoother=hem_smoother,
+                    )
                     warped = adapt_lighting(frame, warped, smooth_lm, mask)
                     frame = blend(frame, warped, mask)
                 except Exception as e:
@@ -199,11 +225,13 @@ def run() -> None:
                 garment_idx = (garment_idx + 1) % len(garment_paths)
                 garment = _load_garment(garment_paths[garment_idx])
                 smoother = PoseSmoother()
+                hem_smoother.reset()
                 print(f"Garment -> {os.path.basename(garment_paths[garment_idx])}")
             elif key == ord("p"):
                 garment_idx = (garment_idx - 1) % len(garment_paths)
                 garment = _load_garment(garment_paths[garment_idx])
                 smoother = PoseSmoother()
+                hem_smoother.reset()
                 print(f"Garment -> {os.path.basename(garment_paths[garment_idx])}")
             elif key == ord("s"):
                 fname = f"screenshot_{int(time.time())}.png"
@@ -218,6 +246,7 @@ def run() -> None:
         cap.release()
         cv2.destroyAllWindows()
         pose_est.close()
+        person_seg.close()
 
 
 if __name__ == "__main__":
