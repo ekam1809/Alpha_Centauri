@@ -39,7 +39,7 @@ PROCESS_NOISE_STD = 3.0            # expected position change per frame (px) —
 MEASUREMENT_NOISE_STD = 8.0        # standard-dev of measurement noise (px)
 
 # ── Thin-Plate Spline warping ──────────────────────────────────────
-TPS_LAMBDA = 0.10                  # bending-energy regularisation weight
+TPS_LAMBDA = 0.15                  # bending-energy regularisation weight
 COARSE_GRID_SIZE = (32, 24)        # (cols, rows) for coarse TPS eval grid
 
 # Normalised control-point locations on the garment template image
@@ -47,8 +47,12 @@ COARSE_GRID_SIZE = (32, 24)        # (cols, rows) for coarse TPS eval grid
 # Order must match the body landmarks they map to.
 GARMENT_CONTROL_POINTS = [
     (0.50, 0.08),   # neckline centre    → neck_top
+    (0.33, 0.12),   # left collar edge   → left collar body
+    (0.67, 0.12),   # right collar edge  → right collar body
     (0.20, 0.10),   # left shoulder      → left_shoulder expanded
     (0.80, 0.10),   # right shoulder     → right_shoulder expanded
+    (0.10, 0.38),   # left sleeve tip    → left arm (55% to elbow)
+    (0.90, 0.38),   # right sleeve tip   → right arm (55% to elbow)
     (0.18, 0.88),   # waist left         → left_hip expanded + drop
     (0.82, 0.88),   # waist right        → right_hip expanded + drop
     (0.50, 0.93),   # hem centre         → hip_mid + drops

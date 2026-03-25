@@ -31,7 +31,7 @@ from .tps_warper import tps_warp, DEBUG_INFO
 PROC_W = config.FRAME_WIDTH
 PROC_H = config.FRAME_HEIGHT
 
-_GCP_LABELS = ["neck", "L-shldr", "R-shldr", "L-hip", "R-hip", "hem"]
+_GCP_LABELS = ["neck", "L-collar", "R-collar", "L-shldr", "R-shldr", "L-slv", "R-slv", "L-hip", "R-hip", "hem"]
 
 
 def _draw_debug_overlay(frame: np.ndarray) -> None:
@@ -91,24 +91,32 @@ def _draw_debug_overlay(frame: np.ndarray) -> None:
     nbh  = DEBUG_INFO.get("natural_bh", 0)
     gw_v = DEBUG_INFO.get("gw", 0)
     gh_v = DEBUG_INFO.get("gh", 0)
+    raw_w = rx1 - rx0
+    raw_h = ry1 - ry0
+    pad_w = px1 - px0
+    pad_h = py1 - py0
+    xpand_x = pad_w / raw_w if raw_w else 0
+    xpand_y = pad_h / raw_h if raw_h else 0
+    g_ar = gh_v / gw_v if gw_v else 0
+    b_ar = pad_h / pad_w if pad_w else 0
     lines = [
         "[DEBUG]",
-        f"garment: {gw_v}x{gh_v}",
-        f"scale_x: {sx_v:.3f}",
-        f"scale_y: {sy_v:.3f}",
+        f"garment:  {gw_v}x{gh_v} AR={g_ar:.2f}",
+        f"raw_bbox: {raw_w}x{raw_h}",
+        f"pad_bbox: {pad_w}x{pad_h} AR={b_ar:.2f}",
+        f"expand:   {xpand_x:.2f}x  {xpand_y:.2f}y",
+        f"scale:    {sx_v:.3f}x  {sy_v:.3f}y",
         f"AR ratio: {sx_v/sy_v:.2f}x" if sy_v else "AR ratio: n/a",
-        f"nat_bh:  {int(nbh)}px",
-        f"bbox_w:  {px1-px0}px",
-        f"bbox_h:  {py1-py0}px",
+        f"nat_bh:   {int(nbh)}px",
         "cyan=raw  yel=AR-bbox",
         "grn=src  red=dst",
     ]
     ybase = 95
     for line in lines:
         cv2.putText(frame, line, (10, ybase),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.42, (255, 255, 255), 1,
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.40, (255, 255, 255), 1,
                     cv2.LINE_AA)
-        ybase += 18
+        ybase += 17
 
 
 def _load_garment_paths() -> list[str]:
@@ -154,6 +162,7 @@ def run() -> None:
     fps_tracker = FPSTracker()
 
     debug_overlay = config.DEBUG_OVERLAY
+    _dbg_frame = 0
     print("Virtual Try-On running.  Keys: q=quit  n/p=next/prev garment  s=screenshot  d=debug")
 
     try:
@@ -178,6 +187,24 @@ def run() -> None:
 
             if debug_overlay:
                 _draw_debug_overlay(frame)
+                _dbg_frame += 1
+                if _dbg_frame % 60 == 0 and DEBUG_INFO:
+                    rb = DEBUG_INFO.get("raw_bbox", (0,0,0,0))
+                    pb = DEBUG_INFO.get("padded_bbox", (0,0,0,0))
+                    rw, rh = rb[2]-rb[0], rb[3]-rb[1]
+                    pw, ph = pb[2]-pb[0], pb[3]-pb[1]
+                    gw_d = DEBUG_INFO.get("gw", 0)
+                    gh_d = DEBUG_INFO.get("gh", 0)
+                    sx_d = DEBUG_INFO.get("scale_x", 0)
+                    sy_d = DEBUG_INFO.get("scale_y", 0)
+                    ar_r = sx_d/sy_d if sy_d else 0
+                    print(
+                        f"[DBG] raw={rw}x{rh} | "
+                        f"bbox={pw}x{ph} AR={ph/pw if pw else 0:.2f} | "
+                        f"expand={pw/rw if rw else 0:.2f}x {ph/rh if rh else 0:.2f}y | "
+                        f"garment={gw_d}x{gh_d} AR={gh_d/gw_d if gw_d else 0:.2f} | "
+                        f"scale={sx_d:.3f}x {sy_d:.3f}y | AR_ratio={ar_r:.2f}"
+                    )
 
             fps_tracker.tick()
             cv2.putText(

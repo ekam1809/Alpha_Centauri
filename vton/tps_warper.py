@@ -90,7 +90,7 @@ def _body_bbox(landmarks):
 
 
 def _body_target_points(landmarks):
-    """(6, 2) destination points matching config.GARMENT_CONTROL_POINTS order."""
+    """(10, 2) destination points matching config.GARMENT_CONTROL_POINTS order."""
     ls = np.array(landmarks["left_shoulder"])
     rs = np.array(landmarks["right_shoulder"])
     lh = np.array(landmarks["left_hip"])
@@ -102,16 +102,36 @@ def _body_target_points(landmarks):
     neck_top[1] -= torso_h * 0.30
 
     # Expand shoulder/hip destinations outward (MediaPipe joints are inward
-    # of the visible shirt edge).
-    shoulder_half = (rs[0] - ls[0]) * 0.38
-    hip_half      = (rh[0] - lh[0]) * 0.38
+    # of the visible shirt edge).  Hip uses shoulder span as the base so the
+    # shirt stays equally wide at the waist (anatomical hip span is narrower).
+    shoulder_span = rs[0] - ls[0]
+    shoulder_half = shoulder_span * 0.45
+    hip_half      = shoulder_span * 0.40
 
-    # Push hip/hem destinations below the hip joint for natural shirt length.
-    hem_drop = torso_h * 0.40
-    hip_drop = torso_h * 0.20
+    # Collar-edge anchors: lateral points on the neckline curve that give TPS
+    # a curvature signal so the collar wraps rather than sitting flat.
+    collar_half = shoulder_span * 0.18
+    collar_y    = neck_top[1] + torso_h * 0.08
+    lc_dst = np.array([neck_mid[0] - collar_half, collar_y])
+    rc_dst = np.array([neck_mid[0] + collar_half, collar_y])
 
     ls_dst = ls.copy(); ls_dst[0] -= shoulder_half
     rs_dst = rs.copy(); rs_dst[0] += shoulder_half
+
+    # Sleeve tip destinations: 55% of shoulder→elbow vector, starting from the
+    # EXPANDED shoulder destination so TPS never pinches the chest inward.
+    # Fall back to straight-down if elbows are not detected.
+    le_raw = landmarks.get("left_elbow")
+    re_raw = landmarks.get("right_elbow")
+    le = np.array(le_raw) if le_raw is not None else ls + np.array([0.0, torso_h * 0.4])
+    re = np.array(re_raw) if re_raw is not None else rs + np.array([0.0, torso_h * 0.4])
+    ls_tip = ls_dst + 0.55 * (le - ls)
+    rs_tip = rs_dst + 0.55 * (re - rs)
+
+    # Push hip/hem destinations below the hip joint for natural shirt length.
+    hem_drop = torso_h * 0.60
+    hip_drop = torso_h * 0.20
+
     lh_dst = lh.copy(); lh_dst[0] -= hip_half; lh_dst[1] += hip_drop
     rh_dst = rh.copy(); rh_dst[0] += hip_half; rh_dst[1] += hip_drop
 
@@ -119,7 +139,8 @@ def _body_target_points(landmarks):
     hip_mid[1] += hem_drop
 
     return np.array([
-        neck_top, ls_dst, rs_dst, lh_dst, rh_dst, hip_mid,
+        neck_top, lc_dst, rc_dst, ls_dst, rs_dst, ls_tip, rs_tip,
+        lh_dst, rh_dst, hip_mid,
     ], dtype=np.float64)
 
 
@@ -162,25 +183,41 @@ def tps_warp(
     bw = bx1 - bx0
     bh = by1 - by0
 
-    # Preserve garment aspect ratio: hrviton images are portrait (~3:4 W:H).
-    # Forcing them into a landscape body bbox squashes the shirt vertically
-    # (scale_x >> scale_y) — the root cause of the crop-top appearance.
+    # Preserve garment aspect ratio so scale_x == scale_y (no squash/stretch).
+    # Case A: bbox is too short  → extend height symmetrically.
+    # Case B: bbox is too narrow → extend width symmetrically (current case:
+    #         bbox AR=1.54 > garment AR=1.33 → scale_y > scale_x → shirt narrow).
     natural_bh = bw * (gh / gw)
     if natural_bh > bh:
         extra = natural_bh - bh
         by0 -= extra * 0.50   # 50% above → collar/neck coverage
         by1 += extra * 0.50   # 50% below hips
         bh = by1 - by0
+    elif natural_bh < bh:
+        natural_bw = bh * (gw / gh)
+        extra_w = natural_bw - bw
+        bx0 -= extra_w * 0.50
+        bx1 += extra_w * 0.50
+        bw = bx1 - bx0
 
     # Ensure bbox bottom always covers the hem destination so TPS never
     # extrapolates below the placed garment (D:hem must stay inside bbox).
     _lh_y = (landmarks["left_hip"][1] + landmarks["right_hip"][1]) / 2
     _ls_y = (landmarks["left_shoulder"][1] + landmarks["right_shoulder"][1]) / 2
     _torso_h = _lh_y - _ls_y
-    _hem_y = _lh_y + _torso_h * 0.60  # hip_drop(0.20) + hem_drop(0.40)
+    _hem_y = _lh_y + _torso_h * 0.80  # hip_drop(0.20) + hem_drop(0.60)
     if by1 < _hem_y:
         by1 = _hem_y
         bh = by1 - by0
+
+    # Re-equalize width after the hem guard may have grown bh further.
+    # Without this, scale_y > scale_x → shirt appears narrow.
+    natural_bw_final = bh * (gw / gh)
+    if natural_bw_final > bw:
+        extra_w = natural_bw_final - bw
+        bx0 -= extra_w * 0.50
+        bx1 += extra_w * 0.50
+        bw = bx1 - bx0
 
     scale_x = bw / gw
     scale_y = bh / gh
