@@ -64,6 +64,9 @@ MASK_THRESHOLD = 240                   # grayscale cutoff for white-bg removal
 MASK_MORPH_KERNEL = 11                 # morphological-close kernel size
 MASK_BLUR_SIGMA = 3                    # Gaussian blur σ for soft mask edges
 
+# ── Debug ───────────────────────────────────────────────────────────
+DEBUG_OVERLAY = False   # press 'd' at runtime to toggle
+
 # ── Garment assets ─────────────────────────────────────────────────
 ASSETS_DIR = os.path.join(os.path.dirname(__file__), "assets", "garments")
 DEFAULT_GARMENT = os.path.join(ASSETS_DIR, "hrviton_00000_00edited.png")

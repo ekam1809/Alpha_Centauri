@@ -29,6 +29,9 @@ import numpy as np
 from . import config
 from .blender import generate_garment_mask
 
+# Populated every frame when config.DEBUG_OVERLAY is True
+DEBUG_INFO: dict = {}
+
 
 # ── helpers ─────────────────────────────────────────────────────────
 
@@ -96,12 +99,12 @@ def _body_target_points(landmarks):
     neck_mid = (ls + rs) / 2
     torso_h = ((lh[1] + rh[1]) / 2) - neck_mid[1]
     neck_top = neck_mid.copy()
-    neck_top[1] -= torso_h * 0.22
+    neck_top[1] -= torso_h * 0.30
 
     # Expand shoulder/hip destinations outward (MediaPipe joints are inward
     # of the visible shirt edge).
     shoulder_half = (rs[0] - ls[0]) * 0.38
-    hip_half      = (rh[0] - lh[0]) * 0.15
+    hip_half      = (rh[0] - lh[0]) * 0.38
 
     # Push hip/hem destinations below the hip joint for natural shirt length.
     hem_drop = torso_h * 0.40
@@ -151,19 +154,48 @@ def tps_warp(
     bw = bx1 - bx0
     bh = by1 - by0
 
-    # Horizontal: 0.55 * bw ensures sleeves extend past shoulders on
-    # close-up shots. Vertical: small top pad, moderate bottom for hem.
-    pad_x = bw * 0.70
-    pad_y_top = bh * 0.25
-    pad_y_bot = bh * 0.42
+    pad_x     = bw * 0.70
+    pad_y_top = bh * 0.10
+    pad_y_bot = bh * 0.10
     bx0 -= pad_x;  bx1 += pad_x
     by0 -= pad_y_top;  by1 += pad_y_bot
     bw = bx1 - bx0
     bh = by1 - by0
 
+    # Preserve garment aspect ratio: hrviton images are portrait (~3:4 W:H).
+    # Forcing them into a landscape body bbox squashes the shirt vertically
+    # (scale_x >> scale_y) — the root cause of the crop-top appearance.
+    natural_bh = bw * (gh / gw)
+    if natural_bh > bh:
+        extra = natural_bh - bh
+        by0 -= extra * 0.50   # 50% above → collar/neck coverage
+        by1 += extra * 0.50   # 50% below hips
+        bh = by1 - by0
+
+    # Ensure bbox bottom always covers the hem destination so TPS never
+    # extrapolates below the placed garment (D:hem must stay inside bbox).
+    _lh_y = (landmarks["left_hip"][1] + landmarks["right_hip"][1]) / 2
+    _ls_y = (landmarks["left_shoulder"][1] + landmarks["right_shoulder"][1]) / 2
+    _torso_h = _lh_y - _ls_y
+    _hem_y = _lh_y + _torso_h * 0.60  # hip_drop(0.20) + hem_drop(0.40)
+    if by1 < _hem_y:
+        by1 = _hem_y
+        bh = by1 - by0
+
     scale_x = bw / gw
     scale_y = bh / gh
     tx, ty = bx0, by0
+
+    if config.DEBUG_OVERLAY:
+        _raw = _body_bbox(landmarks)
+        DEBUG_INFO.update({
+            "raw_bbox":   _raw,
+            "padded_bbox": (bx0, by0, bx1, by1),
+            "scale_x":    scale_x,
+            "scale_y":    scale_y,
+            "natural_bh": natural_bh,
+            "gw": gw, "gh": gh,
+        })
 
     M = np.array([[scale_x, 0, tx], [0, scale_y, ty]], dtype=np.float64)
 
@@ -185,6 +217,11 @@ def tps_warp(
         gcp[:, 1] * gh * scale_y + ty,
     ])
     dst_pts = _body_target_points(landmarks)
+
+    if config.DEBUG_OVERLAY:
+        DEBUG_INFO["src_pts"] = src_pts.copy()
+        DEBUG_INFO["dst_pts"] = dst_pts.copy()
+        DEBUG_INFO["landmarks"] = landmarks
 
     wx_inv, wy_inv = _solve_tps(dst_pts, src_pts, config.TPS_LAMBDA)
 
