@@ -105,7 +105,7 @@ def _body_target_points(landmarks):
     # of the visible shirt edge).  Hip uses shoulder span as the base so the
     # shirt stays equally wide at the waist (anatomical hip span is narrower).
     shoulder_span = rs[0] - ls[0]
-    shoulder_half = shoulder_span * 0.45
+    shoulder_half = shoulder_span * 0.40
     hip_half      = shoulder_span * 0.40
 
     # Collar-edge anchors: lateral points on the neckline curve that give TPS
@@ -118,15 +118,16 @@ def _body_target_points(landmarks):
     ls_dst = ls.copy(); ls_dst[0] -= shoulder_half
     rs_dst = rs.copy(); rs_dst[0] += shoulder_half
 
-    # Sleeve tip destinations: 55% of shoulder→elbow vector, starting from the
+    # Sleeve tip destinations: 40% of shoulder→elbow vector, starting from the
     # EXPANDED shoulder destination so TPS never pinches the chest inward.
+    # Fraction matches garment sleeve hem at y=0.27 (short t-shirt sleeve).
     # Fall back to straight-down if elbows are not detected.
     le_raw = landmarks.get("left_elbow")
     re_raw = landmarks.get("right_elbow")
     le = np.array(le_raw) if le_raw is not None else ls + np.array([0.0, torso_h * 0.4])
     re = np.array(re_raw) if re_raw is not None else rs + np.array([0.0, torso_h * 0.4])
-    ls_tip = ls_dst + 0.55 * (le - ls)
-    rs_tip = rs_dst + 0.55 * (re - rs)
+    ls_tip = ls_dst + 0.40 * (le - ls)
+    rs_tip = rs_dst + 0.40 * (re - rs)
 
     # Push hip/hem destinations below the hip joint for natural shirt length.
     hem_drop = torso_h * 0.60

@@ -51,8 +51,8 @@ GARMENT_CONTROL_POINTS = [
     (0.67, 0.12),   # right collar edge  → right collar body
     (0.20, 0.10),   # left shoulder      → left_shoulder expanded
     (0.80, 0.10),   # right shoulder     → right_shoulder expanded
-    (0.10, 0.38),   # left sleeve tip    → left arm (55% to elbow)
-    (0.90, 0.38),   # right sleeve tip   → right arm (55% to elbow)
+    (0.10, 0.27),   # left sleeve tip    → left arm (40% to elbow)
+    (0.90, 0.27),   # right sleeve tip   → right arm (40% to elbow)
     (0.18, 0.88),   # waist left         → left_hip expanded + drop
     (0.82, 0.88),   # waist right        → right_hip expanded + drop
     (0.50, 0.93),   # hem centre         → hip_mid + drops
