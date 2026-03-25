@@ -29,6 +29,9 @@ import numpy as np
 from . import config
 from .blender import generate_garment_mask
 
+# Populated every frame when config.DEBUG_OVERLAY is True
+DEBUG_INFO: dict = {}
+
 
 # ── helpers ─────────────────────────────────────────────────────────
 
@@ -87,7 +90,7 @@ def _body_bbox(landmarks):
 
 
 def _body_target_points(landmarks):
-    """(8, 2) destination points matching config.GARMENT_CONTROL_POINTS order."""
+    """(6, 2) destination points matching config.GARMENT_CONTROL_POINTS order."""
     ls = np.array(landmarks["left_shoulder"])
     rs = np.array(landmarks["right_shoulder"])
     lh = np.array(landmarks["left_hip"])
@@ -96,14 +99,27 @@ def _body_target_points(landmarks):
     neck_mid = (ls + rs) / 2
     torso_h = ((lh[1] + rh[1]) / 2) - neck_mid[1]
     neck_top = neck_mid.copy()
-    neck_top[1] -= torso_h * 0.15
+    neck_top[1] -= torso_h * 0.30
 
-    le = np.array(landmarks.get("left_elbow", ls))
-    re = np.array(landmarks.get("right_elbow", rs))
-    hip_mid = (lh + rh) / 2
+    # Expand shoulder/hip destinations outward (MediaPipe joints are inward
+    # of the visible shirt edge).
+    shoulder_half = (rs[0] - ls[0]) * 0.38
+    hip_half      = (rh[0] - lh[0]) * 0.38
+
+    # Push hip/hem destinations below the hip joint for natural shirt length.
+    hem_drop = torso_h * 0.40
+    hip_drop = torso_h * 0.20
+
+    ls_dst = ls.copy(); ls_dst[0] -= shoulder_half
+    rs_dst = rs.copy(); rs_dst[0] += shoulder_half
+    lh_dst = lh.copy(); lh_dst[0] -= hip_half; lh_dst[1] += hip_drop
+    rh_dst = rh.copy(); rh_dst[0] += hip_half; rh_dst[1] += hip_drop
+
+    hip_mid = (lh_dst + rh_dst) / 2
+    hip_mid[1] += hem_drop
 
     return np.array([
-        neck_top, ls, rs, le, re, lh, rh, hip_mid,
+        neck_top, ls_dst, rs_dst, lh_dst, rh_dst, hip_mid,
     ], dtype=np.float64)
 
 
@@ -119,35 +135,74 @@ def tps_warp(
     Returns (warped_bgr, mask_float32) both at frame resolution.
     """
     fh, fw = frame_shape[:2]
-    gh, gw = garment.shape[:2]
+
+    # ── Strip alpha channel for colour warping; keep for mask ────────
+    if garment.ndim == 3 and garment.shape[2] == 4:
+        garment_bgr = garment[:, :, :3]
+    else:
+        garment_bgr = garment
+    gh, gw = garment_bgr.shape[:2]
 
     # ── Build garment mask BEFORE warping ────────────────────────────
     garment_mask_f = generate_garment_mask(garment)
-    mask_u8 = (garment_mask_f * 255).astype(np.uint8)
+    # Use a hard binary mask for warping — avoids pre-blur spreading into
+    # the fill region produced by cv2.remap/warpAffine.
+    mask_u8 = (garment_mask_f > 0.5).astype(np.uint8) * 255
 
     # ── Stage A: affine pre-alignment ────────────────────────────────
     bx0, by0, bx1, by1 = _body_bbox(landmarks)
     bw = bx1 - bx0
     bh = by1 - by0
 
-    # Generous padding so the garment extends past the shoulder/hip points
-    pad_x = bw * 0.35
-    pad_y = bh * 0.10
+    pad_x     = bw * 0.70
+    pad_y_top = bh * 0.10
+    pad_y_bot = bh * 0.10
     bx0 -= pad_x;  bx1 += pad_x
-    by0 -= pad_y;  by1 += pad_y
+    by0 -= pad_y_top;  by1 += pad_y_bot
     bw = bx1 - bx0
     bh = by1 - by0
+
+    # Preserve garment aspect ratio: hrviton images are portrait (~3:4 W:H).
+    # Forcing them into a landscape body bbox squashes the shirt vertically
+    # (scale_x >> scale_y) — the root cause of the crop-top appearance.
+    natural_bh = bw * (gh / gw)
+    if natural_bh > bh:
+        extra = natural_bh - bh
+        by0 -= extra * 0.50   # 50% above → collar/neck coverage
+        by1 += extra * 0.50   # 50% below hips
+        bh = by1 - by0
+
+    # Ensure bbox bottom always covers the hem destination so TPS never
+    # extrapolates below the placed garment (D:hem must stay inside bbox).
+    _lh_y = (landmarks["left_hip"][1] + landmarks["right_hip"][1]) / 2
+    _ls_y = (landmarks["left_shoulder"][1] + landmarks["right_shoulder"][1]) / 2
+    _torso_h = _lh_y - _ls_y
+    _hem_y = _lh_y + _torso_h * 0.60  # hip_drop(0.20) + hem_drop(0.40)
+    if by1 < _hem_y:
+        by1 = _hem_y
+        bh = by1 - by0
 
     scale_x = bw / gw
     scale_y = bh / gh
     tx, ty = bx0, by0
 
+    if config.DEBUG_OVERLAY:
+        _raw = _body_bbox(landmarks)
+        DEBUG_INFO.update({
+            "raw_bbox":   _raw,
+            "padded_bbox": (bx0, by0, bx1, by1),
+            "scale_x":    scale_x,
+            "scale_y":    scale_y,
+            "natural_bh": natural_bh,
+            "gw": gw, "gh": gh,
+        })
+
     M = np.array([[scale_x, 0, tx], [0, scale_y, ty]], dtype=np.float64)
 
     garment_affine = cv2.warpAffine(
-        garment, M, (fw, fh),
+        garment_bgr, M, (fw, fh),
         flags=cv2.INTER_LINEAR,
-        borderMode=cv2.BORDER_CONSTANT, borderValue=(0, 0, 0),
+        borderMode=cv2.BORDER_CONSTANT, borderValue=(255, 255, 255),
     )
     mask_affine = cv2.warpAffine(
         mask_u8, M, (fw, fh),
@@ -162,6 +217,11 @@ def tps_warp(
         gcp[:, 1] * gh * scale_y + ty,
     ])
     dst_pts = _body_target_points(landmarks)
+
+    if config.DEBUG_OVERLAY:
+        DEBUG_INFO["src_pts"] = src_pts.copy()
+        DEBUG_INFO["dst_pts"] = dst_pts.copy()
+        DEBUG_INFO["landmarks"] = landmarks
 
     wx_inv, wy_inv = _solve_tps(dst_pts, src_pts, config.TPS_LAMBDA)
 
@@ -179,10 +239,15 @@ def tps_warp(
     map_x = cv2.resize(map_x_c, (fw, fh), interpolation=cv2.INTER_LINEAR)
     map_y = cv2.resize(map_y_c, (fw, fh), interpolation=cv2.INTER_LINEAR)
 
+    # Clamp sampling coords to frame bounds to stop TPS extrapolation
+    # from pulling in fill pixels at extreme map values.
+    map_x = np.clip(map_x, 0, fw - 1)
+    map_y = np.clip(map_y, 0, fh - 1)
+
     warped = cv2.remap(
         garment_affine, map_x, map_y,
         interpolation=cv2.INTER_LINEAR,
-        borderMode=cv2.BORDER_CONSTANT, borderValue=(0, 0, 0),
+        borderMode=cv2.BORDER_CONSTANT, borderValue=(255, 255, 255),
     )
     warped_mask = cv2.remap(
         mask_affine, map_x, map_y,
@@ -190,6 +255,8 @@ def tps_warp(
         borderMode=cv2.BORDER_CONSTANT, borderValue=0,
     )
 
+    erode_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+    warped_mask = cv2.erode(warped_mask, erode_kernel, iterations=1)
     mask_out = cv2.GaussianBlur(
         warped_mask, (0, 0), config.MASK_BLUR_SIGMA,
     ).astype(np.float32) / 255.0
