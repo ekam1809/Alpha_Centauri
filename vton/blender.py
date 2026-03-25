@@ -36,8 +36,18 @@ def generate_garment_mask(garment: np.ndarray) -> np.ndarray:
         raw = garment[:, :, 3]
     else:
         gray = cv2.cvtColor(garment, cv2.COLOR_BGR2GRAY)
-        # Pixels *below* threshold are garment; above are white background
-        raw = np.where(gray < config.MASK_THRESHOLD, 255, 0).astype(np.uint8)
+        h, w = gray.shape
+        # Flood-fill from every corner to label the connected white background.
+        # Stops at garment edges (loDiff=10 won't cross a shadow/outline).
+        # This correctly handles white garments on white backgrounds where a
+        # simple brightness threshold would mask out the shirt body.
+        flooded = gray.copy()
+        flood_mask = np.zeros((h + 2, w + 2), dtype=np.uint8)
+        for r, c in ((0, 0), (0, w - 1), (h - 1, 0), (h - 1, w - 1)):
+            if flooded[r, c] >= config.MASK_THRESHOLD - 20:
+                cv2.floodFill(flooded, flood_mask, (c, r), 0,
+                              loDiff=10, upDiff=10)
+        raw = np.where(flooded > 0, 255, 0).astype(np.uint8)
 
     kernel = cv2.getStructuringElement(
         cv2.MORPH_ELLIPSE,

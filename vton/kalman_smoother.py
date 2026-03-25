@@ -52,19 +52,17 @@ class JointKalmanFilter:
             dtype=np.float64,
         )
 
-        # Process noise: piece-wise constant acceleration model
-        # G = [0.5*dt^2, 0.5*dt^2, dt, dt]^T  (per-axis)
-        q = config.PROCESS_NOISE_STD ** 2
-        dt2 = dt * dt
-        dt3 = dt2 * dt
-        dt4 = dt3 * dt
-        self.Q = q * np.array(
-            [[dt4 / 4, 0,       dt3 / 2, 0      ],
-             [0,       dt4 / 4, 0,       dt3 / 2],
-             [dt3 / 2, 0,       dt2,     0      ],
-             [0,       dt3 / 2, 0,       dt2    ]],
-            dtype=np.float64,
-        )
+        # Process noise: direct position-uncertainty model.
+        # sigma_pos = expected position change per frame (pixels).
+        # This gives Q[0,0] = sigma_pos^2, yielding a meaningful
+        # steady-state Kalman gain of sigma_pos^2 / (sigma_pos^2 + R).
+        sigma_pos = config.PROCESS_NOISE_STD
+        self.Q = np.diag([
+            sigma_pos ** 2,
+            sigma_pos ** 2,
+            (sigma_pos / dt) ** 2,
+            (sigma_pos / dt) ** 2,
+        ]).astype(np.float64)
 
         # Measurement noise (isotropic)
         r = config.MEASUREMENT_NOISE_STD ** 2

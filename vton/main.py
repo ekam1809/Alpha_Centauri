@@ -51,7 +51,9 @@ def _load_garment(path: str) -> np.ndarray:
     The webcam feed is mirrored (``cv2.flip(frame, 1)``), so the garment
     must also be flipped to appear correctly.
     """
-    img = cv2.imread(path)
+    img = cv2.imread(path, cv2.IMREAD_UNCHANGED)
+    if img is None:
+        raise FileNotFoundError(f"Cannot load garment: {path}")
     return cv2.flip(img, 1)
 
 
@@ -91,8 +93,8 @@ def run() -> None:
                     warped, mask = tps_warp(garment, smooth_lm, frame.shape)
                     warped = adapt_lighting(frame, warped, smooth_lm, mask)
                     frame = blend(frame, warped, mask)
-                except Exception:
-                    pass
+                except Exception as e:
+                    print(f"[WARN] warp failed: {e}")
 
             fps_tracker.tick()
             cv2.putText(
