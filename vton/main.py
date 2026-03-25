@@ -1,8 +1,8 @@
 """Real-time CPU Virtual Try-On — main webcam loop.
 
 Pipeline per frame:
-    webcam → pose estimation → Kalman smoothing → TPS warp →
-    lighting adaptation → alpha blend → display
+    webcam → downscale → pose estimation → Kalman smoothing → TPS warp →
+    lighting adaptation → alpha blend → upscale → display
 
 Controls:
     q       quit
@@ -28,6 +28,9 @@ from .lighting_adapter import adapt_lighting
 from .pose_estimator import PoseEstimator
 from .tps_warper import tps_warp
 
+PROC_W = config.FRAME_WIDTH
+PROC_H = config.FRAME_HEIGHT
+
 
 def _load_garment_paths() -> list[str]:
     """Return sorted list of garment image paths from the assets folder."""
@@ -42,11 +45,21 @@ def _load_garment_paths() -> list[str]:
     return paths
 
 
+def _load_garment(path: str) -> np.ndarray:
+    """Load a garment image and flip it horizontally.
+
+    The webcam feed is mirrored (``cv2.flip(frame, 1)``), so the garment
+    must also be flipped to appear correctly.
+    """
+    img = cv2.imread(path)
+    return cv2.flip(img, 1)
+
+
 def run() -> None:
     """Entry point — opens the webcam and runs the try-on loop."""
     garment_paths = _load_garment_paths()
     garment_idx = 0
-    garment = cv2.imread(garment_paths[garment_idx])
+    garment = _load_garment(garment_paths[garment_idx])
     print(f"Loaded garment: {os.path.basename(garment_paths[garment_idx])}")
 
     cap = cv2.VideoCapture(config.WEBCAM_ID)
@@ -63,10 +76,13 @@ def run() -> None:
 
     try:
         while True:
-            ret, frame = cap.read()
+            ret, frame_full = cap.read()
             if not ret:
                 break
-            frame = cv2.flip(frame, 1)  # mirror for natural interaction
+            frame_full = cv2.flip(frame_full, 1)
+
+            # Downscale for processing
+            frame = cv2.resize(frame_full, (PROC_W, PROC_H))
 
             landmarks = pose_est.estimate(frame)
             if landmarks is not None:
@@ -76,15 +92,13 @@ def run() -> None:
                     warped = adapt_lighting(frame, warped, smooth_lm, mask)
                     frame = blend(frame, warped, mask)
                 except Exception:
-                    pass  # skip frame on warp failure
+                    pass
 
             fps_tracker.tick()
-            fps_text = f"FPS: {fps_tracker.fps():.1f}"
             cv2.putText(
-                frame, fps_text, (10, 30),
+                frame, f"FPS: {fps_tracker.fps():.1f}", (10, 30),
                 cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 0), 2,
             )
-
             garment_name = os.path.basename(garment_paths[garment_idx])
             cv2.putText(
                 frame, garment_name, (10, 60),
@@ -98,14 +112,14 @@ def run() -> None:
                 break
             elif key == ord("n"):
                 garment_idx = (garment_idx + 1) % len(garment_paths)
-                garment = cv2.imread(garment_paths[garment_idx])
-                smoother = PoseSmoother()  # reset filters on garment change
-                print(f"Garment → {os.path.basename(garment_paths[garment_idx])}")
+                garment = _load_garment(garment_paths[garment_idx])
+                smoother = PoseSmoother()
+                print(f"Garment -> {os.path.basename(garment_paths[garment_idx])}")
             elif key == ord("p"):
                 garment_idx = (garment_idx - 1) % len(garment_paths)
-                garment = cv2.imread(garment_paths[garment_idx])
+                garment = _load_garment(garment_paths[garment_idx])
                 smoother = PoseSmoother()
-                print(f"Garment → {os.path.basename(garment_paths[garment_idx])}")
+                print(f"Garment -> {os.path.basename(garment_paths[garment_idx])}")
             elif key == ord("s"):
                 fname = f"screenshot_{int(time.time())}.png"
                 cv2.imwrite(fname, frame)

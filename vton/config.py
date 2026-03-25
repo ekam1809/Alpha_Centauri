@@ -46,14 +46,14 @@ COARSE_GRID_SIZE = (32, 24)        # (cols, rows) for coarse TPS eval grid
 # (x_frac, y_frac) where (0,0)=top-left, (1,1)=bottom-right.
 # Order must match the body landmarks they map to.
 GARMENT_CONTROL_POINTS = [
-    (0.50, 0.00),   # neckline centre   → midpoint(left_shoulder, right_shoulder) raised
-    (0.15, 0.08),   # left shoulder      → left_shoulder
-    (0.85, 0.08),   # right shoulder     → right_shoulder
-    (0.00, 0.25),   # left sleeve tip    → left_elbow
-    (1.00, 0.25),   # right sleeve tip   → right_elbow
-    (0.15, 0.95),   # waist left         → left_hip
-    (0.85, 0.95),   # waist right        → right_hip
-    (0.50, 1.00),   # hem centre         → midpoint(left_hip, right_hip)
+    (0.50, 0.02),   # neckline centre   → midpoint(left_shoulder, right_shoulder) raised
+    (0.18, 0.10),   # left shoulder      → left_shoulder
+    (0.82, 0.10),   # right shoulder     → right_shoulder
+    (0.02, 0.30),   # left sleeve tip    → left_elbow
+    (0.98, 0.30),   # right sleeve tip   → right_elbow
+    (0.20, 0.90),   # waist left         → left_hip
+    (0.80, 0.90),   # waist right        → right_hip
+    (0.50, 0.98),   # hem centre         → midpoint(left_hip, right_hip)
 ]
 
 # ── Lighting adaptation ────────────────────────────────────────────
