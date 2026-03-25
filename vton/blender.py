@@ -1,0 +1,73 @@
+"""Alpha blending of the warped garment onto the webcam frame.
+
+Supports two mask sources:
+1. An RGBA garment with a real alpha channel.
+2. A white-background garment where the mask is derived by thresholding
+   the grayscale image (pixels above ``config.MASK_THRESHOLD`` are
+   treated as background).
+
+The mask is morphologically closed to fill holes and Gaussian-blurred
+to produce soft edges.
+"""
+
+from __future__ import annotations
+
+import cv2
+import numpy as np
+
+from . import config
+
+
+def generate_garment_mask(garment: np.ndarray) -> np.ndarray:
+    """Create a soft [0, 1] float32 mask from a garment image.
+
+    If the image has 4 channels (BGRA) the alpha channel is used directly.
+    Otherwise a white-background removal heuristic is applied.
+
+    Parameters
+    ----------
+    garment : (H, W, 3|4) garment image
+
+    Returns
+    -------
+    mask : (H, W) float32 in [0, 1]
+    """
+    if garment.shape[2] == 4:
+        raw = garment[:, :, 3]
+    else:
+        gray = cv2.cvtColor(garment, cv2.COLOR_BGR2GRAY)
+        # Pixels *below* threshold are garment; above are white background
+        raw = np.where(gray < config.MASK_THRESHOLD, 255, 0).astype(np.uint8)
+
+    kernel = cv2.getStructuringElement(
+        cv2.MORPH_ELLIPSE,
+        (config.MASK_MORPH_KERNEL, config.MASK_MORPH_KERNEL),
+    )
+    raw = cv2.morphologyEx(raw, cv2.MORPH_CLOSE, kernel)
+    soft = cv2.GaussianBlur(raw, (0, 0), config.MASK_BLUR_SIGMA)
+    return soft.astype(np.float32) / 255.0
+
+
+def blend(
+    frame: np.ndarray,
+    garment_warped: np.ndarray,
+    mask: np.ndarray,
+) -> np.ndarray:
+    """Composite *garment_warped* onto *frame* using *mask*.
+
+    Parameters
+    ----------
+    frame : (H, W, 3) BGR webcam frame
+    garment_warped : (H, W, 3) BGR warped + light-adjusted garment
+    mask : (H, W) float32 in [0, 1]
+
+    Returns
+    -------
+    composited : (H, W, 3) BGR result
+    """
+    mask_3ch = mask[:, :, np.newaxis]  # (H, W, 1) for broadcasting
+    out = (
+        frame.astype(np.float32) * (1.0 - mask_3ch)
+        + garment_warped.astype(np.float32) * mask_3ch
+    )
+    return np.clip(out, 0, 255).astype(np.uint8)
