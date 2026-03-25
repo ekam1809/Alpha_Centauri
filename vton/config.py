@@ -68,7 +68,7 @@ MASK_BLUR_SIGMA = 3                    # Gaussian blur σ for soft mask edges
 DEBUG_OVERLAY = False   # press 'd' at runtime to toggle
 
 # ── Person segmentation + silhouette hem matching ─────────────────
-# "mediapipe" = TFLite selfie (no PyTorch).  "learned" = PyTorch U-Net (training/README.md)
+# "mediapipe" = TFLite selfie (no PyTorch).  "learned" = smp U-Net (training/README.md)
 SEGMENTER_BACKEND = "mediapipe"
 if "VTON_SEGMENTER" in os.environ:
     SEGMENTER_BACKEND = os.environ["VTON_SEGMENTER"]
@@ -77,6 +77,8 @@ LEARNED_SEGMENTER_PATH = os.path.join(
 )
 LEARNED_SEG_INFER_SIZE = 256
 LEARNED_SEG_DEVICE = os.environ.get("VTON_DEVICE", "auto")
+# segmentation-models-pytorch encoder (must match checkpoint); see training/train_segmenter.py --encoder
+LEARNED_SMP_ENCODER = os.environ.get("VTON_SMP_ENCODER", "resnet34")
 
 SEGMENTER_MODEL_PATH = os.path.join(
     os.path.dirname(__file__), "assets", "selfie_segmenter.tflite"

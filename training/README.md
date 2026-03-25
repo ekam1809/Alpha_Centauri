@@ -1,6 +1,6 @@
 # Training the learned person segmenter
 
-The demo can use either **MediaPipe selfie** (default, TFLite) or a small **PyTorch U-Net** you train on your GPU.
+The demo can use either **MediaPipe selfie** (default, TFLite) or a **PyTorch U-Net** from [segmentation-models-pytorch](https://github.com/qubvel/segmentation_models.pytorch) (ImageNet encoder + U-Net decoder), trained on your GPU.
 
 ## 1. Install ML dependencies
 
@@ -30,10 +30,11 @@ python training/train_segmenter.py \
   --data_root training/data/seg \
   --epochs 40 \
   --batch_size 8 \
+  --encoder resnet34 \
   --out vton/assets/person_unet.pt
 ```
 
-Weights are saved to `vton/assets/person_unet.pt` by default.
+`--encoder` is any name supported by smp (e.g. `mobilenet_v2`, `efficientnet-b0`). Weights are written to `vton/assets/person_unet.pt` by default as a dict `{"state_dict", "encoder_name"}` (legacy flat checkpoints from the old custom U-Net still load if present).
 
 ## 4. Run the demo with the learned model
 
@@ -42,6 +43,7 @@ In `vton/config.py` set:
 ```python
 SEGMENTER_BACKEND = "learned"
 LEARNED_SEG_DEVICE = "auto"   # or "cuda" / "cpu"
+LEARNED_SMP_ENCODER = "resnet34"  # must match --encoder used when training (or set env VTON_SMP_ENCODER)
 ```
 
 Then:

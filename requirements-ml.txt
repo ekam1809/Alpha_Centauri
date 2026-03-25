@@ -2,3 +2,4 @@
 # pip install -r requirements-ml.txt
 torch>=2.0.0
 torchvision>=0.15.0
+segmentation-models-pytorch>=0.3.3

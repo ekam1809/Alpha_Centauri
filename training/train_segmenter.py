@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
-"""Train UNetPerson on image/mask pairs (e.g. from pseudo_label.py).
+"""Train a U-Net (segmentation-models-pytorch) on image/mask pairs.
+
+Uses an ImageNet-pretrained encoder (default: ResNet34). Same data layout as before:
+``data_root/images/`` + ``data_root/masks/*.png``.
 
 Examples:
     pip install -r requirements-ml.txt
     python training/pseudo_label.py --images_dir ~/Pictures/calib --out_dir training/data/seg
-    python training/train_segmenter.py --data_root training/data/seg --epochs 30
+    python training/train_segmenter.py --data_root training/data/seg --epochs 30 --encoder resnet34
 """
 
 from __future__ import annotations
@@ -25,10 +28,17 @@ sys.path.insert(0, str(ROOT))
 
 
 class SegFolderDataset(Dataset):
-    def __init__(self, root: Path, names: list[str], img_size: int) -> None:
+    def __init__(
+        self,
+        root: Path,
+        names: list[str],
+        img_size: int,
+        preprocess,
+    ) -> None:
         self.root = root
         self.names = names
         self.img_size = img_size
+        self.preprocess = preprocess
 
     def __len__(self) -> int:
         return len(self.names)
@@ -47,8 +57,9 @@ class SegFolderDataset(Dataset):
 
         bgr = cv2.resize(bgr, (self.img_size, self.img_size), interpolation=cv2.INTER_LINEAR)
         mask = cv2.resize(mask, (self.img_size, self.img_size), interpolation=cv2.INTER_NEAREST)
-        rgb = bgr[:, :, ::-1].astype(np.float32) / 255.0
-        x = torch.from_numpy(rgb.transpose(2, 0, 1))
+        rgb = bgr[:, :, ::-1].astype(np.float32)
+        x_np = self.preprocess(rgb)
+        x = torch.from_numpy(x_np.transpose(2, 0, 1).astype(np.float32))
         y = (mask > 127).astype(np.float32)
         y = torch.from_numpy(y[None, ...])
         return x, y
@@ -62,6 +73,12 @@ def main() -> None:
     ap.add_argument("--lr", type=float, default=1e-3)
     ap.add_argument("--img_size", type=int, default=256)
     ap.add_argument("--val_frac", type=float, default=0.1)
+    ap.add_argument(
+        "--encoder",
+        type=str,
+        default="resnet34",
+        help="smp encoder, e.g. resnet34, mobilenet_v2, efficientnet-b0",
+    )
     ap.add_argument(
         "--out",
         type=Path,
@@ -87,14 +104,16 @@ def main() -> None:
     val_names = names[:n_val]
     train_names = names[n_val:]
 
-    train_ds = SegFolderDataset(args.data_root, train_names, args.img_size)
-    val_ds = SegFolderDataset(args.data_root, val_names, args.img_size)
+    from vton.smp_unet import build_unet, get_preprocessing_fn
+
+    preprocess = get_preprocessing_fn(args.encoder, pretrained="imagenet")
+
+    train_ds = SegFolderDataset(args.data_root, train_names, args.img_size, preprocess)
+    val_ds = SegFolderDataset(args.data_root, val_names, args.img_size, preprocess)
     train_ld = DataLoader(train_ds, batch_size=args.batch_size, shuffle=True, num_workers=0)
     val_ld = DataLoader(val_ds, batch_size=args.batch_size, shuffle=False, num_workers=0)
 
-    from vton.models.unet_person import UNetPerson
-
-    model = UNetPerson(in_ch=3, base=32).to(args.device)
+    model = build_unet(args.encoder, encoder_weights="imagenet").to(args.device)
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-4)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=max(1, args.epochs))
     loss_fn = nn.BCEWithLogitsLoss()
@@ -131,7 +150,13 @@ def main() -> None:
 
         if va_loss < best_val:
             best_val = va_loss
-            torch.save(model.state_dict(), args.out)
+            torch.save(
+                {
+                    "state_dict": model.state_dict(),
+                    "encoder_name": args.encoder,
+                },
+                args.out,
+            )
             print(f"  saved → {args.out}")
 
     print("Training finished.")
