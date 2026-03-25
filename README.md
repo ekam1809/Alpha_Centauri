@@ -62,6 +62,47 @@ pip install -r requirements.txt
 
 Downloaded task models live under `vton/assets/` (see `config.py` for paths).
 
+## GPU usage (optional)
+
+The **default** demo (`SEGMENTER_BACKEND=mediapipe`) runs on **CPU** only: MediaPipe pose and selfie segmentation use TFLite / Tasks on CPU. **No GPU is required** for that path.
+
+**GPU is only relevant** if you install the ML stack and use the **learned** person segmenter (PyTorch + `segmentation-models-pytorch`):
+
+| Step | Device | Notes |
+|------|--------|--------|
+| `python -m vton` with **MediaPipe** mask | CPU | No PyTorch. |
+| Train `train_segmenter.py` | **CUDA recommended** | Script defaults to `--device cuda`; it falls back to CPU if `torch.cuda.is_available()` is false. |
+| `python -m vton` with **`learned`** mask | **CUDA or CPU** | PyTorch runs the U-Net each frame; GPU improves FPS but is optional. |
+
+### Install PyTorch with CUDA (NVIDIA)
+
+`pip install -r requirements-ml.txt` may pull a **CPU-only** wheel depending on your platform. For **GPU training or inference**, install a **CUDA-enabled** build from [pytorch.org](https://pytorch.org) (choose your CUDA version), then install the rest (e.g. `segmentation-models-pytorch`) as needed. Verify with:
+
+```bash
+python -c "import torch; print(torch.cuda.is_available(), torch.cuda.get_device_name(0) if torch.cuda.is_available() else None)"
+```
+
+### Train on GPU
+
+```bash
+pip install -r requirements-ml.txt   # after CUDA PyTorch is installed
+python training/train_segmenter.py --data_root training/data/seg --encoder resnet34 --device cuda
+# Use --device cpu to force CPU training
+```
+
+### Run the demo with GPU inference (learned segmenter only)
+
+1. Train or obtain `vton/assets/person_unet.pt` (see **Learned segmenter** below).
+2. Enable the learned backend and pick CUDA for PyTorch:
+
+```bash
+export VTON_SEGMENTER=learned
+export VTON_DEVICE=cuda
+python -m vton
+```
+
+`VTON_DEVICE` is read in `vton/config.py` as `LEARNED_SEG_DEVICE` (default `"auto"` if unset: CUDA when available, else CPU). You can instead edit `config.py` and set `LEARNED_SEG_DEVICE = "cuda"` / `"cpu"` explicitly. **CUDA requires an NVIDIA GPU** and a matching PyTorch wheel; on other hardware, use `cpu` or `auto`.
+
 ## Usage
 
 ```bash
