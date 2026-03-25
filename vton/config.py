@@ -35,12 +35,21 @@ LANDMARK_NAMES = [
 
 # ── Kalman filter ───────────────────────────────────────────────────
 KALMAN_DT = 1.0 / TARGET_FPS      # time-step between frames
-PROCESS_NOISE_STD = 3.0            # expected position change per frame (px) — sets Kalman gain
-MEASUREMENT_NOISE_STD = 8.0        # standard-dev of measurement noise (px)
+PROCESS_NOISE_STD = 12.0           # expected position change per frame (px) — sets Kalman gain
+MEASUREMENT_NOISE_STD = 4.0        # standard-dev of measurement noise (px)
+
+# ── Warping mode ──────────────────────────────────────────────────────
+# "tps" = original Thin-Plate Spline (6 control points)
+# "mesh" = triangle-mesh warping (dense grid, per-triangle affine)
+WARP_MODE = os.environ.get("VTON_WARP_MODE", "mesh")
 
 # ── Thin-Plate Spline warping ──────────────────────────────────────
 TPS_LAMBDA = 0.10                  # bending-energy regularisation weight
 COARSE_GRID_SIZE = (32, 24)        # (cols, rows) for coarse TPS eval grid
+
+# ── Triangle-mesh warping ─────────────────────────────────────────
+MESH_COLS = 14                     # grid columns (horizontal vertices)
+MESH_ROWS = 18                     # grid rows (vertical vertices)
 
 # Normalised control-point locations on the garment template image
 # (x_frac, y_frac) where (0,0)=top-left, (1,1)=bottom-right.
@@ -76,7 +85,7 @@ LEARNED_SEGMENTER_PATH = os.path.join(
     os.path.dirname(__file__), "assets", "person_unet.pt"
 )
 LEARNED_SEG_INFER_SIZE = 256
-LEARNED_SEG_DEVICE = os.environ.get("VTON_DEVICE", "auto")
+LEARNED_SEG_DEVICE = os.environ.get("VTON_DEVICE", "cpu")
 # segmentation-models-pytorch encoder (must match checkpoint); see training/train_segmenter.py --encoder
 LEARNED_SMP_ENCODER = os.environ.get("VTON_SMP_ENCODER", "resnet34")
 

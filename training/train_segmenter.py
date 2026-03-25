@@ -157,7 +157,7 @@ def main() -> None:
                 },
                 args.out,
             )
-            print(f"  saved → {args.out}")
+            print(f"  saved -> {args.out}")
 
     print("Training finished.")
 

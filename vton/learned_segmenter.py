@@ -99,7 +99,7 @@ class LearnedPersonSegmenter:
         else:
             chw = np.transpose(rgb / 255.0, (2, 0, 1))
 
-        x = torch.from_numpy(chw).unsqueeze(0).to(self._device)
+        x = torch.from_numpy(chw.astype(np.float32)).unsqueeze(0).to(self._device)
 
         with torch.no_grad():
             logits = self._model(x)
