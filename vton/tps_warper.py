@@ -10,6 +10,16 @@ Pipeline
    corresponding body landmarks (within regularisation tolerance).
 4. The mask is warped through the same affine + TPS pipeline.
 
+Garment **colour** uses ``BORDER_REPLICATE`` by default when sampling outside the
+source (see ``config.WARP_WHITE_GARMENT_BORDER``) so debug no longer shows a
+semi-opaque white “card” around the shirt from ``(255,255,255)`` fill bleeding
+through the blurred mask.
+
+Optional **opaque-crop** mode (``config.WARP_OPAQUE_CROP`` or ``opaque_crop_mode=``):
+crop the garment to the union of mask foreground and template control-point
+bounds, remap normalized control points onto the crop, then run affine+TPS.
+Transparent letterbox margins no longer shrink the overlay on the body.
+
 Performance note
 ----------------
 For n <= 12 control points the O(n^3) kernel solve is negligible.
@@ -21,13 +31,14 @@ is a faster drop-in.
 
 from __future__ import annotations
 
-from typing import Dict, Tuple
+from typing import Dict, Optional, Tuple
 
 import cv2
 import numpy as np
 
 from . import config
 from .blender import generate_garment_mask
+from .garment_presets import control_points_for_preset
 
 # Populated every frame when config.DEBUG_OVERLAY is True
 DEBUG_INFO: dict = {}
@@ -78,6 +89,54 @@ def _eval_tps(grid_pts, src, wx, wy):
 
 
 # ── landmark → control-point mapping ───────────────────────────────
+
+def _warp_crop_rect(
+    mask_u8: np.ndarray,
+    gw: int,
+    gh: int,
+    gcp_norm: np.ndarray,
+) -> Optional[Tuple[int, int, int, int]]:
+    """Return ``(x0, y0, x1, y1)`` inclusive-exclusive crop: union of mask
+    foreground and the axis-aligned box of *gcp_norm* in pixel space, plus margin.
+
+    If the crop would be degenerate, return *None* (caller keeps full image).
+    """
+    bbox_m: Optional[Tuple[int, int, int, int]] = None
+    ys, xs = np.where(mask_u8 > 127)
+    if xs.size > 0:
+        bbox_m = (int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1)
+
+    px = gcp_norm[:, 0] * float(gw)
+    py = gcp_norm[:, 1] * float(gh)
+    x0c = int(np.floor(px.min()))
+    y0c = int(np.floor(py.min()))
+    x1c = int(np.ceil(px.max())) + 1
+    y1c = int(np.ceil(py.max())) + 1
+    bbox_c = (x0c, y0c, x1c, y1c)
+
+    if bbox_m is None:
+        x0, y0, x1, y1 = bbox_c
+    else:
+        x0 = min(bbox_m[0], bbox_c[0])
+        y0 = min(bbox_m[1], bbox_c[1])
+        x1 = max(bbox_m[2], bbox_c[2])
+        y1 = max(bbox_m[3], bbox_c[3])
+
+    margin = max(2, int(0.01 * min(gw, gh)))
+    x0 = max(0, x0 - margin)
+    y0 = max(0, y0 - margin)
+    x1 = min(gw, x1 + margin)
+    y1 = min(gh, y1 + margin)
+
+    if x1 <= x0 or y1 <= y0:
+        return None
+    if (x1 - x0) * (y1 - y0) < 32:
+        return None
+    # Skip crop if it already covers (almost) the full canvas
+    if (x1 - x0) >= gw - 1 and (y1 - y0) >= gh - 1:
+        return None
+    return x0, y0, x1, y1
+
 
 def _body_bbox(landmarks):
     ls = landmarks["left_shoulder"]
@@ -151,12 +210,24 @@ def tps_warp(
     garment: np.ndarray,
     landmarks: Dict[str, Tuple[float, float]],
     frame_shape: Tuple[int, int, int],
+    *,
+    opaque_crop_mode: Optional[bool] = None,
 ) -> Tuple[np.ndarray, np.ndarray]:
     """Warp *garment* onto the body described by *landmarks*.
+
+    Parameters
+    ----------
+    opaque_crop_mode
+        If True, crop to mask ∪ control-point bbox before affine/TPS so
+        transparent margins are ignored. If *None*, use ``config.WARP_OPAQUE_CROP``.
 
     Returns (warped_bgr, mask_float32) both at frame resolution.
     """
     fh, fw = frame_shape[:2]
+
+    use_crop = (
+        config.WARP_OPAQUE_CROP if opaque_crop_mode is None else opaque_crop_mode
+    )
 
     # ── Strip alpha channel for colour warping; keep for mask ────────
     if garment.ndim == 3 and garment.shape[2] == 4:
@@ -170,6 +241,36 @@ def tps_warp(
     # Use a hard binary mask for warping — avoids pre-blur spreading into
     # the fill region produced by cv2.remap/warpAffine.
     mask_u8 = (garment_mask_f > 0.5).astype(np.uint8) * 255
+
+    gcp = np.array(
+        control_points_for_preset(config.GARMENT_PRESET),
+        dtype=np.float64,
+    )
+    gw_full, gh_full = gw, gh
+    crop_meta: Optional[Tuple[int, int, int, int]] = None
+
+    if use_crop:
+        rect = _warp_crop_rect(mask_u8, gw_full, gh_full, gcp)
+        if rect is not None:
+            x0, y0, x1, y1 = rect
+            crop_meta = rect
+            garment = np.ascontiguousarray(garment[y0:y1, x0:x1])
+            if garment.ndim == 2:
+                garment_bgr = cv2.cvtColor(garment, cv2.COLOR_GRAY2BGR)
+            elif garment.ndim == 3 and garment.shape[2] == 1:
+                garment_bgr = cv2.cvtColor(garment, cv2.COLOR_GRAY2BGR)
+            elif garment.ndim == 3 and garment.shape[2] == 4:
+                garment_bgr = garment[:, :, :3]
+            else:
+                garment_bgr = garment
+            garment_mask_f = garment_mask_f[y0:y1, x0:x1]
+            mask_u8 = mask_u8[y0:y1, x0:x1]
+            cw = x1 - x0
+            ch = y1 - y0
+            px = gcp[:, 0] * gw_full
+            py = gcp[:, 1] * gh_full
+            gcp = np.column_stack([(px - x0) / cw, (py - y0) / ch])
+            gh, gw = garment_bgr.shape[:2]
 
     # ── Stage A: affine pre-alignment ────────────────────────────────
     bx0, by0, bx1, by1 = _body_bbox(landmarks)
@@ -233,14 +334,22 @@ def tps_warp(
             "scale_y":    scale_y,
             "natural_bh": natural_bh,
             "gw": gw, "gh": gh,
+            "opaque_crop_full": crop_meta,
+            "garment_preset": config.GARMENT_PRESET,
         })
 
     M = np.array([[scale_x, 0, tx], [0, scale_y, ty]], dtype=np.float64)
 
+    if config.WARP_WHITE_GARMENT_BORDER:
+        _g_border = (cv2.BORDER_CONSTANT, (255, 255, 255))
+    else:
+        _g_border = (cv2.BORDER_REPLICATE, 0)
+
     garment_affine = cv2.warpAffine(
         garment_bgr, M, (fw, fh),
         flags=cv2.INTER_LINEAR,
-        borderMode=cv2.BORDER_CONSTANT, borderValue=(255, 255, 255),
+        borderMode=_g_border[0],
+        borderValue=_g_border[1],
     )
     mask_affine = cv2.warpAffine(
         mask_u8, M, (fw, fh),
@@ -249,7 +358,6 @@ def tps_warp(
     )
 
     # ── Stage B: TPS refinement ─────────────────────────────────────
-    gcp = np.array(config.GARMENT_CONTROL_POINTS, dtype=np.float64)
     src_pts = np.column_stack([
         gcp[:, 0] * gw * scale_x + tx,
         gcp[:, 1] * gh * scale_y + ty,
@@ -285,7 +393,8 @@ def tps_warp(
     warped = cv2.remap(
         garment_affine, map_x, map_y,
         interpolation=cv2.INTER_LINEAR,
-        borderMode=cv2.BORDER_CONSTANT, borderValue=(255, 255, 255),
+        borderMode=_g_border[0],
+        borderValue=_g_border[1],
     )
     warped_mask = cv2.remap(
         mask_affine, map_x, map_y,

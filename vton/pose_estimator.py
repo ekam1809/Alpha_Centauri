@@ -6,7 +6,7 @@ Uses the MediaPipe Tasks ``PoseLandmarker`` API (mediapipe >= 0.10.10).
 
 from __future__ import annotations
 
-from typing import Dict, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 import mediapipe as mp
 import numpy as np
@@ -35,9 +35,36 @@ _LANDMARK_MAP: Dict[str, int] = {
 _VIS_THRESH = 0.3
 
 
+def _landmarks_from_pose_lm(
+    pose_lm: object, w: int, h: int
+) -> Optional[Dict[str, Tuple[float, float]]]:
+    """Build landmark dict from one MediaPipe pose landmark list, or None if invalid."""
+    landmarks: Dict[str, Tuple[float, float]] = {}
+    for name, idx in _LANDMARK_MAP.items():
+        lm = pose_lm[idx]
+        vis = max(lm.visibility, lm.presence)
+        if vis < _VIS_THRESH:
+            continue
+        landmarks[name] = (lm.x * w, lm.y * h)
+
+    if "left_shoulder" not in landmarks or "right_shoulder" not in landmarks:
+        return None
+
+    ls = np.array(landmarks["left_shoulder"])
+    rs = np.array(landmarks["right_shoulder"])
+    torso_est = np.linalg.norm(ls - rs) * 1.2
+
+    if "left_hip" not in landmarks:
+        landmarks["left_hip"] = (ls[0], ls[1] + torso_est)
+    if "right_hip" not in landmarks:
+        landmarks["right_hip"] = (rs[0], rs[1] + torso_est)
+
+    return landmarks
+
+
 class PoseEstimator:
     """Thin wrapper around MediaPipe PoseLandmarker (Tasks API) that yields
-    a dict of ``{landmark_name: (x_px, y_px)}`` for each frame.
+    up to two dicts ``{landmark_name: (x_px, y_px)}`` per frame.
     """
 
     def __init__(self) -> None:
@@ -46,24 +73,22 @@ class PoseEstimator:
                 model_asset_path=config.POSE_MODEL_PATH,
             ),
             running_mode=_RunningMode.IMAGE,
-            num_poses=1,
+            num_poses=2,
             min_pose_detection_confidence=config.POSE_MIN_DETECTION_CONF,
             min_pose_presence_confidence=0.3,
             min_tracking_confidence=config.POSE_MIN_TRACKING_CONF,
         )
         self._landmarker = _PoseLandmarker.create_from_options(options)
 
-    def estimate(
-        self, frame: np.ndarray
-    ) -> Optional[Dict[str, Tuple[float, float]]]:
+    def estimate(self, frame: np.ndarray) -> List[Dict[str, Tuple[float, float]]]:
         """Run pose estimation on a BGR frame.
 
         Returns
         -------
-        dict or None
-            ``{name: (x_px, y_px)}`` in pixel coords, or *None* when no
-            body is detected.  Hip landmarks are synthesised from shoulders
-            when they are not visible (e.g. seated user).
+        list
+            Up to two entries, each ``{name: (x_px, y_px)}``.  Empty when no
+            valid body is detected.  Hip landmarks are synthesised from
+            shoulders when they are not visible (e.g. seated user).
         """
         h, w = frame.shape[:2]
         rgb = np.ascontiguousarray(frame[:, :, ::-1])
@@ -72,33 +97,14 @@ class PoseEstimator:
         result = self._landmarker.detect(mp_image)
 
         if not result.pose_landmarks:
-            return None
+            return []
 
-        pose_lm = result.pose_landmarks[0]
-
-        landmarks: Dict[str, Tuple[float, float]] = {}
-        for name, idx in _LANDMARK_MAP.items():
-            lm = pose_lm[idx]
-            vis = max(lm.visibility, lm.presence)
-            if vis < _VIS_THRESH:
-                continue
-            landmarks[name] = (lm.x * w, lm.y * h)
-
-        # Must have both shoulders at minimum
-        if "left_shoulder" not in landmarks or "right_shoulder" not in landmarks:
-            return None
-
-        # Synthesise hips from shoulders when not visible (seated users)
-        ls = np.array(landmarks["left_shoulder"])
-        rs = np.array(landmarks["right_shoulder"])
-        torso_est = np.linalg.norm(ls - rs) * 1.2  # rough torso length
-
-        if "left_hip" not in landmarks:
-            landmarks["left_hip"] = (ls[0], ls[1] + torso_est)
-        if "right_hip" not in landmarks:
-            landmarks["right_hip"] = (rs[0], rs[1] + torso_est)
-
-        return landmarks
+        out: List[Dict[str, Tuple[float, float]]] = []
+        for pose_lm in result.pose_landmarks:
+            lm = _landmarks_from_pose_lm(pose_lm, w, h)
+            if lm is not None:
+                out.append(lm)
+        return out
 
     def close(self) -> None:
         self._landmarker.close()

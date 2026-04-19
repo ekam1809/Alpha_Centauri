@@ -26,16 +26,25 @@ def generate_garment_mask(garment: np.ndarray) -> np.ndarray:
 
     Parameters
     ----------
-    garment : (H, W, 3|4) garment image
+    garment : (H, W) or (H, W, 1|3|4) garment image
 
     Returns
     -------
     mask : (H, W) float32 in [0, 1]
     """
-    if garment.shape[2] == 4:
+    if garment.ndim == 3 and garment.shape[2] == 4:
         raw = garment[:, :, 3]
     else:
-        gray = cv2.cvtColor(garment, cv2.COLOR_BGR2GRAY)
+        if garment.ndim == 2:
+            gray = garment
+        elif garment.ndim == 3 and garment.shape[2] == 3:
+            gray = cv2.cvtColor(garment, cv2.COLOR_BGR2GRAY)
+        elif garment.ndim == 3 and garment.shape[2] == 1:
+            gray = garment[:, :, 0]
+        else:
+            raise ValueError(
+                f"garment must be (H,W) or (H,W,1|3|4), got shape {garment.shape}"
+            )
         h, w = gray.shape
         # Flood-fill from every corner to label the connected white background.
         # Stops at garment edges (loDiff=10 won't cross a shadow/outline).

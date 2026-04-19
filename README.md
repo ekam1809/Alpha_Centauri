@@ -55,6 +55,14 @@ pip install -r requirements.txt
 python -m vton
 ```
 
+**Phone / Continuity Camera / second webcam:** list indices, then pick one:
+
+```bash
+python -m vton --list-cameras
+python -m vton --camera 1
+# or: VTON_WEBCAM_ID=1 python -m vton
+```
+
 ### Controls
 
 | Key | Action |
@@ -77,6 +85,7 @@ All tunable parameters live in `vton/config.py`:
 | `COARSE_GRID_SIZE` | `(32, 24)` | Coarse TPS eval grid (cols, rows) |
 | `GAMMA_CLAMP` | `(0.4, 2.5)` | Allowed gamma correction range |
 | `MASK_THRESHOLD` | `240` | Grayscale cutoff for white-bg removal |
+| `WEBCAM_ID` | `0` | Default camera index; overridden by `--camera` or `VTON_WEBCAM_ID` |
 
 ## Evaluation
 

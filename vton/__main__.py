@@ -1,4 +1,4 @@
 """Allow running the package directly: ``python -m vton``."""
-from .main import run
+from .main import main
 
-run()
+main()

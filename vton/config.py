@@ -41,10 +41,18 @@ MEASUREMENT_NOISE_STD = 8.0        # standard-dev of measurement noise (px)
 # ── Thin-Plate Spline warping ──────────────────────────────────────
 TPS_LAMBDA = 0.15                  # bending-energy regularisation weight
 COARSE_GRID_SIZE = (32, 24)        # (cols, rows) for coarse TPS eval grid
+# If True, warp uses a crop around (mask foreground ∪ template control points)
+# so transparent margins do not shrink the garment on the body. Toggle at runtime with 'c'.
+WARP_OPAQUE_CROP = False
+# Garment colour warp: False = BORDER_REPLICATE (avoids milky white rectangle from
+# constant white fill in affine/remap, per debug). True = legacy white border.
+WARP_WHITE_GARMENT_BORDER = False
 
 # Normalised control-point locations on the garment template image
 # (x_frac, y_frac) where (0,0)=top-left, (1,1)=bottom-right.
-# Order must match the body landmarks they map to.
+# Order must match _body_target_points in tps_warper.py (neck → hem).
+#
+# flatlay — HRVITON-style wide flat lay on ~384×512.
 GARMENT_CONTROL_POINTS = [
     (0.50, 0.08),   # neckline centre    → neck_top
     (0.33, 0.12),   # left collar edge   → left collar body
@@ -57,6 +65,31 @@ GARMENT_CONTROL_POINTS = [
     (0.82, 0.88),   # waist right        → right_hip expanded + drop
     (0.50, 0.93),   # hem centre         → hip_mid + drops
 ]
+
+# catalog — centred packshot / less horizontal spread.
+GARMENT_CONTROL_POINTS_CATALOG = [
+    (0.4948, 0.2207),   # neck
+    (0.3984, 0.2285),   # L-collar
+    (0.5938, 0.2305),   # R-collar
+    (0.2760, 0.2695),   # L-shldr
+    (0.7083, 0.2676),   # R-shldr
+    (0.1771, 0.4531),   # L-slv
+    (0.8151, 0.4590),   # R-slv
+    (0.2891, 0.7637),   # L-hip
+    (0.7083, 0.7637),   # R-hip
+    (0.4870, 0.7793),   # hem
+]
+
+# Active preset: "flatlay" | "catalog" (set on garment load + ``t`` in main).
+GARMENT_PRESET = "flatlay"
+
+# If basename contains any of these (lower-cased), auto-select catalog preset.
+GARMENT_CATALOG_NAME_MARKERS = (
+    "louis-vuitton",
+    "louis_vuitton",
+)
+# Path contains a ``catalog`` path segment → catalog preset (e.g. garments/catalog/shirt.png).
+GARMENT_CATALOG_DIR_NAME = "catalog"
 
 # ── Lighting adaptation ────────────────────────────────────────────
 LUM_WEIGHTS = (0.299, 0.587, 0.114)   # ITU-R BT.601 RGB→luminance
