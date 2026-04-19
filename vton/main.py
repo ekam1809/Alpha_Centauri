@@ -8,9 +8,7 @@ Controls:
     q       quit
     n / p   next / previous garment
     s       save screenshot to current directory
-    c       toggle opaque-crop warp (ignore transparent margins)
-    b       toggle warp border (replicate vs white fill — debug halo)
-    t       toggle template flatlay / catalog (also auto from filename)
+    d       toggle debug overlay
 """
 
 from __future__ import annotations
@@ -25,7 +23,6 @@ import numpy as np
 
 from . import config
 from .blender import blend
-from .garment_presets import detect_garment_preset
 from .evaluator import FPSTracker
 from .kalman_smoother import PoseSmoother
 from .lighting_adapter import adapt_lighting
@@ -44,11 +41,9 @@ def _draw_debug_overlay(frame: np.ndarray) -> None:
         return
 
     # ── Bounding boxes ────────────────────────────────────────────────
-    # Raw landmark bbox (cyan)
     rx0, ry0, rx1, ry1 = (int(v) for v in DEBUG_INFO["raw_bbox"])
     cv2.rectangle(frame, (rx0, ry0), (rx1, ry1), (255, 255, 0), 1)
 
-    # Padded + AR-corrected bbox (yellow)
     px0, py0, px1, py1 = (int(v) for v in DEBUG_INFO["padded_bbox"])
     cv2.rectangle(frame, (px0, py0), (px1, py1), (0, 220, 255), 2)
 
@@ -103,10 +98,8 @@ def _draw_debug_overlay(frame: np.ndarray) -> None:
     xpand_y = pad_h / raw_h if raw_h else 0
     g_ar = gh_v / gw_v if gw_v else 0
     b_ar = pad_h / pad_w if pad_w else 0
-    tpl = DEBUG_INFO.get("garment_preset", config.GARMENT_PRESET)
     lines = [
         "[DEBUG]",
-        f"tpl:      {tpl}",
         f"garment:  {gw_v}x{gh_v} AR={g_ar:.2f}",
         f"raw_bbox: {raw_w}x{raw_h}",
         f"pad_bbox: {pad_w}x{pad_h} AR={b_ar:.2f}",
@@ -126,13 +119,11 @@ def _draw_debug_overlay(frame: np.ndarray) -> None:
 
 
 def _load_garment_paths() -> list[str]:
-    """Return sorted list of garment image paths under the assets folder (recursive)."""
+    """Return sorted list of garment image paths from the assets folder."""
     patterns = ("*.png", "*.jpg", "*.jpeg")
     paths: list[str] = []
     for pat in patterns:
-        paths.extend(
-            glob.glob(os.path.join(config.ASSETS_DIR, "**", pat), recursive=True)
-        )
+        paths.extend(glob.glob(os.path.join(config.ASSETS_DIR, pat)))
     paths.sort()
     if not paths:
         print(f"[ERROR] No garment images found in {config.ASSETS_DIR}")
@@ -247,11 +238,7 @@ def run(camera_id: int | None = None) -> None:
     garment_paths = _load_garment_paths()
     garment_idx = 0
     garment = _load_garment(garment_paths[garment_idx])
-    config.GARMENT_PRESET = detect_garment_preset(garment_paths[garment_idx])
-    print(
-        f"Loaded garment: {os.path.basename(garment_paths[garment_idx])}  "
-        f"(template: {config.GARMENT_PRESET})"
-    )
+    print(f"Loaded garment: {os.path.basename(garment_paths[garment_idx])}")
 
     w_id = _resolve_webcam_id(camera_id)
     print(f"Using camera index {w_id} "
@@ -264,10 +251,7 @@ def run(camera_id: int | None = None) -> None:
 
     debug_overlay = config.DEBUG_OVERLAY
     _dbg_frame = 0
-    print(
-        "Virtual Try-On running.  Keys: q=quit  n/p=garment  s=screenshot  "
-        "d=debug  c=opaque-crop  b=warp border  t=template"
-    )
+    print("Virtual Try-On running.  Keys: q=quit  n/p=next/prev garment  s=screenshot  d=debug")
 
     try:
         while True:
@@ -322,21 +306,6 @@ def run(camera_id: int | None = None) -> None:
                 frame, garment_name, (10, 60),
                 cv2.FONT_HERSHEY_SIMPLEX, 0.5, (200, 200, 200), 1,
             )
-            tpl_hud = f"tpl:{config.GARMENT_PRESET}"
-            cv2.putText(
-                frame, tpl_hud, (10, 78),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.45, (200, 220, 255), 1,
-            )
-            crop_on = "crop:warp" if config.WARP_OPAQUE_CROP else "crop:full"
-            cv2.putText(
-                frame, crop_on, (10, 96),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.45, (180, 180, 100), 1,
-            )
-            border_on = "brdr:white" if config.WARP_WHITE_GARMENT_BORDER else "brdr:repl"
-            cv2.putText(
-                frame, border_on, (10, 114),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.45, (160, 200, 160), 1,
-            )
 
             cv2.imshow("Virtual Try-On", frame)
 
@@ -346,25 +315,13 @@ def run(camera_id: int | None = None) -> None:
             elif key == ord("n"):
                 garment_idx = (garment_idx + 1) % len(garment_paths)
                 garment = _load_garment(garment_paths[garment_idx])
-                config.GARMENT_PRESET = detect_garment_preset(
-                    garment_paths[garment_idx]
-                )
                 smoothers = [PoseSmoother(), PoseSmoother()]
-                print(
-                    f"Garment -> {os.path.basename(garment_paths[garment_idx])}  "
-                    f"(template: {config.GARMENT_PRESET})"
-                )
+                print(f"Garment -> {os.path.basename(garment_paths[garment_idx])}")
             elif key == ord("p"):
                 garment_idx = (garment_idx - 1) % len(garment_paths)
                 garment = _load_garment(garment_paths[garment_idx])
-                config.GARMENT_PRESET = detect_garment_preset(
-                    garment_paths[garment_idx]
-                )
                 smoothers = [PoseSmoother(), PoseSmoother()]
-                print(
-                    f"Garment -> {os.path.basename(garment_paths[garment_idx])}  "
-                    f"(template: {config.GARMENT_PRESET})"
-                )
+                print(f"Garment -> {os.path.basename(garment_paths[garment_idx])}")
             elif key == ord("s"):
                 fname = f"screenshot_{int(time.time())}.png"
                 cv2.imwrite(fname, frame)
@@ -373,27 +330,6 @@ def run(camera_id: int | None = None) -> None:
                 debug_overlay = not debug_overlay
                 config.DEBUG_OVERLAY = debug_overlay
                 print(f"Debug overlay: {'ON' if debug_overlay else 'OFF'}")
-            elif key == ord("c"):
-                config.WARP_OPAQUE_CROP = not config.WARP_OPAQUE_CROP
-                print(
-                    f"Opaque-crop warp: {'ON' if config.WARP_OPAQUE_CROP else 'OFF'} "
-                    "(uses garment+mask bbox, not full canvas)"
-                )
-            elif key == ord("b"):
-                config.WARP_WHITE_GARMENT_BORDER = not config.WARP_WHITE_GARMENT_BORDER
-                _bm = (
-                    "WHITE (legacy)"
-                    if config.WARP_WHITE_GARMENT_BORDER
-                    else "REPLICATE"
-                )
-                print(f"Warp garment border: {_bm}")
-            elif key == ord("t"):
-                config.GARMENT_PRESET = (
-                    "catalog"
-                    if config.GARMENT_PRESET == "flatlay"
-                    else "flatlay"
-                )
-                print(f"Template preset (manual): {config.GARMENT_PRESET}")
 
     finally:
         cap.release()
