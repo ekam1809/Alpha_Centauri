@@ -64,8 +64,8 @@ FACE_ROI_EXPAND = 1.5                 # face bbox expansion factor
 
 # ── Blender / masking ──────────────────────────────────────────────
 MASK_THRESHOLD = 240                   # grayscale cutoff for white-bg removal
-MASK_MORPH_KERNEL = 11                 # morphological-close kernel size
-MASK_BLUR_SIGMA = 3                    # Gaussian blur σ for soft mask edges
+MASK_MORPH_KERNEL = 7                  # morphological-close kernel size
+MASK_BLUR_SIGMA = 1.5                  # Gaussian blur σ for soft mask edges
 
 # ── Debug ───────────────────────────────────────────────────────────
 DEBUG_OVERLAY = False   # press 'd' at runtime to toggle

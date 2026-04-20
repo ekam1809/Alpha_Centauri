@@ -99,11 +99,11 @@ def _body_target_points(landmarks):
     neck_mid = (ls + rs) / 2
     torso_h = ((lh[1] + rh[1]) / 2) - neck_mid[1]
     neck_top = neck_mid.copy()
-    neck_top[1] -= torso_h * 0.30
+    neck_top[1] -= torso_h * 0.22
 
     shoulder_span = rs[0] - ls[0]
-    shoulder_half = shoulder_span * 0.40
-    hip_half      = shoulder_span * 0.40
+    shoulder_half = shoulder_span * 0.45
+    hip_half      = shoulder_span * 0.45
 
     collar_half = shoulder_span * 0.18
     collar_y    = neck_top[1] + torso_h * 0.08
@@ -120,8 +120,8 @@ def _body_target_points(landmarks):
     ls_tip = ls_dst + 0.40 * (le - ls)
     rs_tip = rs_dst + 0.40 * (re - rs)
 
-    hem_drop = torso_h * 0.60
-    hip_drop = torso_h * 0.20
+    hem_drop = torso_h * 0.45
+    hip_drop = torso_h * 0.25
 
     lh_dst = lh.copy(); lh_dst[0] -= hip_half; lh_dst[1] += hip_drop
     rh_dst = rh.copy(); rh_dst[0] += hip_half; rh_dst[1] += hip_drop
@@ -165,8 +165,8 @@ def tps_warp(
     bh = by1 - by0
 
     pad_x     = bw * 0.70
-    pad_y_top = bh * 0.10
-    pad_y_bot = bh * 0.10
+    pad_y_top = bh * 0.20
+    pad_y_bot = bh * 0.25
     bx0 -= pad_x;  bx1 += pad_x
     by0 -= pad_y_top;  by1 += pad_y_bot
     bw = bx1 - bx0
@@ -188,7 +188,7 @@ def tps_warp(
     _lh_y = (landmarks["left_hip"][1] + landmarks["right_hip"][1]) / 2
     _ls_y = (landmarks["left_shoulder"][1] + landmarks["right_shoulder"][1]) / 2
     _torso_h = _lh_y - _ls_y
-    _hem_y = _lh_y + _torso_h * 0.80
+    _hem_y = _lh_y + _torso_h * 0.50
     if by1 < _hem_y:
         by1 = _hem_y
         bh = by1 - by0
@@ -271,7 +271,7 @@ def tps_warp(
         borderMode=cv2.BORDER_CONSTANT, borderValue=0,
     )
 
-    erode_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+    erode_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
     warped_mask = cv2.erode(warped_mask, erode_kernel, iterations=1)
     mask_out = cv2.GaussianBlur(
         warped_mask, (0, 0), config.MASK_BLUR_SIGMA,
