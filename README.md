@@ -1,3 +1,6 @@
+> Copy of the CMPUT 414 (Winter 2026) team repository [harshman7/Alpha_Centauri](https://github.com/harshman7/Alpha_Centauri), kept with its full history.
+> Team: [@harshman7](https://github.com/harshman7), [@avreet-14](https://github.com/avreet-14) and me ([@ekam1809](https://github.com/ekam1809)).
+
 # Virtual Try-On (CPU Real-Time)
 
 A real-time "Virtual Mirror" that overlays garment images onto a live webcam feed, running entirely on CPU — no GPU required.
